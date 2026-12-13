@@ -16,6 +16,8 @@
   --warn-text: #7a4b00;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 28px rgba(0, 0, 0, 0.12);
   --radius: 10px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   color-scheme: light;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -92,7 +94,16 @@ img {
   font-size: 17px;
   font-weight: 600;
   white-space: nowrap;
-  transition: background 0.15s, opacity 0.15s;
+  transition:
+    background 0.15s,
+    opacity 0.15s,
+    box-shadow 0.2s,
+    transform 0.2s var(--ease-out);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.96);
+  transition-duration: 0.06s;
 }
 
 .btn-primary {
@@ -103,6 +114,7 @@ img {
 
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 .btn-secondary {
@@ -120,9 +132,17 @@ img {
   color: #fff;
 }
 
+.btn-danger:hover:not(:disabled) {
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
 .btn-quiet {
   color: var(--accent);
   padding: 0 12px;
+}
+
+.btn-quiet:hover:not(:disabled) {
+  background: var(--accent-soft);
 }
 
 .btn:disabled {
@@ -149,4 +169,35 @@ img {
   border: 3px solid rgba(255, 255, 255, 0.35);
   border-top-color: #fff;
   animation: spin 0.9s linear infinite;
+}
+
+/* Slim scrollbars that stay out of the way */
+::-webkit-scrollbar {
+  width: 14px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

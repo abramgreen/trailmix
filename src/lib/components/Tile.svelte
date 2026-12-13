@@ -6,6 +6,7 @@
 
   let {
     item,
+    order = 0,
     showSaved = true,
     selected,
     onopen,
@@ -13,6 +14,8 @@
     dragPaths,
   }: {
     item: Item;
+    /** Position in the grid; the first screenful fades in one after another. */
+    order?: number;
     /** The "Saved" badge; pointless when everything shown is saved. */
     showSaved?: boolean;
     selected: boolean;
@@ -24,9 +27,20 @@
   const ready = $derived(isReady(item));
   const failed = $derived(item.stage === "failed");
   const selectable = $derived(!failed && !item.savedTo);
+  let loaded = $state(false);
+  // Only the first few rows cascade; later ones just appear.
+  const delay = $derived(`${Math.min(order, 16) * 28}ms`);
 </script>
 
-<div class="tile" class:ready class:failed class:pending={!ready && !failed} class:selected>
+<div
+  class="tile"
+  class:ready
+  class:failed
+  class:pending={!ready && !failed}
+  class:selected
+  style:animation-delay={delay}
+  data-tile={item.id}
+>
   <button
     class="face"
     onclick={onopen}
@@ -34,7 +48,14 @@
     aria-label="{item.kind === 'photo' ? 'Photo' : 'Video'} from {timeLabel(item.taken)}"
   >
     {#if item.thumb}
-      <img src={src(item.thumb)} alt="" draggable="false" loading="lazy" />
+      <img
+        src={src(item.thumb)}
+        alt=""
+        draggable="false"
+        loading="lazy"
+        class:loaded
+        onload={() => (loaded = true)}
+      />
     {/if}
 
     {#if failed && item.problem}
@@ -86,6 +107,26 @@
     border-radius: 8px;
     overflow: hidden;
     background: var(--tile);
+    animation: tile-in 0.45s var(--ease-out) backwards;
+    transition:
+      transform 0.2s var(--ease-out),
+      box-shadow 0.25s;
+  }
+
+  @keyframes tile-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+    }
+  }
+
+  .ready:hover {
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  }
+
+  .ready:active {
+    transform: scale(0.98);
+    transition-duration: 0.08s;
   }
 
   .face {
@@ -107,15 +148,24 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: opacity 0.4s, filter 0.4s, transform 0.25s;
+    opacity: 0;
+    transition:
+      opacity 0.4s,
+      filter 0.4s,
+      transform 0.35s var(--ease-out),
+      border-radius 0.25s;
   }
 
-  .pending img {
+  img.loaded {
+    opacity: 1;
+  }
+
+  .pending img.loaded {
     opacity: 0.4;
     filter: grayscale(0.6);
   }
 
-  .failed img {
+  .failed img.loaded {
     opacity: 0.25;
     filter: grayscale(1);
   }
@@ -161,12 +211,16 @@
     background: rgba(0, 0, 0, 0.45);
     backdrop-filter: blur(6px);
     opacity: 0;
-    transition: opacity 0.15s;
+    scale: 0.85;
+    transition:
+      opacity 0.15s,
+      scale 0.25s var(--ease-spring);
   }
 
   .ready:hover .play,
   .face:focus-visible .play {
     opacity: 1;
+    scale: 1;
   }
 
   .spinner {
@@ -248,6 +302,14 @@
   .saved {
     background: var(--green);
     color: #fff;
+    animation: pop 0.4s var(--ease-spring);
+  }
+
+  @keyframes pop {
+    from {
+      opacity: 0;
+      scale: 0.6;
+    }
   }
 
   .saving {
@@ -269,7 +331,10 @@
     background: rgba(0, 0, 0, 0.2);
     color: transparent;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-    transition: background 0.12s, transform 0.12s;
+    transition:
+      background 0.15s,
+      color 0.15s,
+      transform 0.25s var(--ease-spring);
   }
 
   .check:hover {
@@ -281,6 +346,11 @@
   .check.on {
     background: var(--accent);
     color: #fff;
+    animation: pop 0.3s var(--ease-spring);
+  }
+
+  .tile.selected img {
+    transition-timing-function: var(--ease-spring);
   }
 
   :global(.dragging) img {

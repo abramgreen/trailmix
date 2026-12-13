@@ -2,6 +2,9 @@
   import { api } from "$lib/api";
   import { clock } from "$lib/format";
   import Icon from "./Icon.svelte";
+  import { ms } from "$lib/motion";
+  import { backOut } from "svelte/easing";
+  import { fade, scale } from "svelte/transition";
 
   let { src, file, full = $bindable(false) }: { src?: string; file: string; full?: boolean } = $props();
 
@@ -78,7 +81,14 @@
     ></video>
 
     {#if paused}
-      <button class="big" onclick={toggle} onpointerdown={noFocus} aria-label={ended ? "Play Again" : "Play"}>
+      <button
+        class="big"
+        onclick={toggle}
+        onpointerdown={noFocus}
+        aria-label={ended ? "Play Again" : "Play"}
+        in:scale={{ start: 0.7, duration: ms(260), easing: backOut }}
+        out:fade={{ duration: ms(120) }}
+      >
         <Icon name={ended ? "replay" : "play"} size={44} stroke={2.6} />
       </button>
     {/if}
@@ -162,12 +172,19 @@
     color: #fff;
     background: rgba(0, 0, 0, 0.55);
     border: 2px solid rgba(255, 255, 255, 0.85);
-    transition: transform 0.12s;
+    backdrop-filter: blur(6px);
+    transition:
+      transform 0.25s var(--ease-spring),
+      background 0.15s;
   }
 
   .big:hover {
-    transform: scale(1.06);
+    transform: scale(1.08);
     background: rgba(0, 0, 0, 0.7);
+  }
+
+  .big:active {
+    transform: scale(0.94);
   }
 
   .bar {
@@ -186,10 +203,17 @@
     height: 46px;
     flex: none;
     border-radius: 50%;
+    transition:
+      background 0.15s,
+      transform 0.2s var(--ease-out);
   }
 
   .ctl:hover {
     background: rgba(255, 255, 255, 0.14);
+  }
+
+  .ctl:active {
+    transform: scale(0.88);
   }
 
   .time {
@@ -228,5 +252,14 @@
     border-radius: 50%;
     background: #fff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    transition: transform 0.2s var(--ease-spring);
+  }
+
+  input[type="range"]:hover::-webkit-slider-thumb {
+    transform: scale(1.2);
+  }
+
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.35);
   }
 </style>

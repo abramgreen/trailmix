@@ -2,6 +2,8 @@
   import { api } from "$lib/api";
   import { countLabel, nounFor, rangeLabel } from "$lib/format";
   import { store } from "$lib/store.svelte";
+  import { ms } from "$lib/motion";
+  import { fade, slide } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import ModeSwitch from "./ModeSwitch.svelte";
 
@@ -22,21 +24,24 @@
 
 <header>
   <div class="top">
-    <div class="title">
-      {#if saved}
-        <h1>Saved Videos</h1>
-        {#if store.saved.length}<p>{countLabel(store.saved)} · {rangeLabel(store.saved)}</p>{/if}
-      {:else}
-        <h1>{store.session?.fromFolder ? "Test Folder" : "Trail Camera Card"}</h1>
-        <p>{countLabel(items)} · {rangeLabel(items)}</p>
-      {/if}
-    </div>
+    {#key saved}
+      <div class="title" in:fade={{ duration: ms(220) }}>
+        {#if saved}
+          <h1>Saved Videos</h1>
+          {#if store.saved.length}<p>{countLabel(store.saved)} · {rangeLabel(store.saved)}</p>{/if}
+        {:else}
+          <h1>{store.session?.fromFolder ? "Test Folder" : "Trail Camera Card"}</h1>
+          <p>{countLabel(items)} · {rangeLabel(items)}</p>
+        {/if}
+      </div>
+    {/key}
 
     {#if store.session}
       <div class="switch"><ModeSwitch /></div>
     {/if}
 
-    <div class="actions">
+    {#key `${saved}-${picked.length > 0}`}
+    <div class="actions" in:fade={{ duration: ms(180) }}>
       {#if saved}
         {#if import.meta.env.DEV && !store.session}
           <button class="btn btn-quiet" onclick={() => api.openTestFolder()}>Open Test Folder</button>
@@ -63,22 +68,23 @@
         {/if}
       {/if}
     </div>
+    {/key}
   </div>
 
   {#if saved}
     <!-- card progress stays on the card view -->
   {:else if !present && finished < items.length}
-    <div class="banner">
+    <div class="banner" transition:slide={{ duration: ms(250) }}>
       <Icon name="unplug" />
       <strong>Card taken out.</strong> Put it back in to finish.
     </div>
   {:else if finished < items.length}
-    <div class="status">
+    <div class="status" transition:slide={{ duration: ms(250) }}>
       <div class="track"><div class="fill" style:width="{fraction * 100}%"></div></div>
       <span>Getting videos ready… {finished} of {items.length}</span>
     </div>
   {:else if saving}
-    <div class="status">
+    <div class="status" transition:slide={{ duration: ms(250) }}>
       <span class="spin"></span>
       <span>Saving… {saving} left</span>
     </div>
@@ -93,7 +99,18 @@
     padding: 20px 32px 14px;
     background: var(--bar);
     backdrop-filter: saturate(180%) blur(20px);
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid transparent;
+    /* Edge and shadow fade in as the page scrolls under the header. */
+    animation: lift linear both;
+    animation-timeline: scroll(nearest);
+    animation-range: 0 48px;
+  }
+
+  @keyframes lift {
+    to {
+      border-bottom-color: var(--line);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+    }
   }
 
   .top {
@@ -165,10 +182,28 @@
   }
 
   .fill {
+    position: relative;
     height: 100%;
     border-radius: 4px;
     background: var(--accent);
-    transition: width 0.3s;
+    overflow: hidden;
+    transition: width 0.6s var(--ease-out);
+  }
+
+  /* A soft sheen so it reads as busy even between steps. */
+  .fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+    translate: -100% 0;
+    animation: sheen 1.6s ease-in-out infinite;
+  }
+
+  @keyframes sheen {
+    to {
+      translate: 100% 0;
+    }
   }
 
   .spin {

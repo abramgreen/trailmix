@@ -4,6 +4,8 @@
   import { fullDateLabel, problemInfo } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { ms, zoom } from "$lib/motion";
+  import { fade } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import Player from "./Player.svelte";
 
@@ -43,8 +45,25 @@
     if (target && !isReady(target) && target.stage !== "failed") api.prioritize(id);
   }
 
+  // The item last on screen, so closing can shrink back into its tile.
+  let lastId: number | null = null;
+  $effect(() => {
+    if (item) lastId = item.id;
+  });
+
+  const tileOf = (id: number | null) =>
+    id === null ? null : document.querySelector<HTMLElement>(`[data-tile="${id}"]`);
+
+  /** The tile's box, if it's on screen. */
+  function tileRect(): DOMRect | null {
+    const r = tileOf(lastId)?.getBoundingClientRect();
+    return r && r.bottom > 0 && r.top < innerHeight ? r : null;
+  }
+
   function close() {
     full = false;
+    // Bring the last item's tile into view so the picture has somewhere to land.
+    tileOf(lastId)?.scrollIntoView({ block: "nearest" });
     store.viewing = null;
   }
 
@@ -78,7 +97,15 @@
 <svelte:window {onkeydown} />
 
 {#if item}
-  <div class="viewer" class:full role="dialog" aria-modal="true" aria-label={fullDateLabel(item.taken)}>
+  <div
+    class="viewer"
+    class:full
+    role="dialog"
+    aria-modal="true"
+    aria-label={fullDateLabel(item.taken)}
+    in:fade={{ duration: ms(200) }}
+    out:fade={{ duration: ms(260) }}
+  >
     {#if !full}
       <div class="topbar">
         <button class="back" onclick={close}><Icon name="back" size={26} />All Videos</button>
@@ -94,11 +121,16 @@
         </button>
       {/if}
 
-      <div class="media" style:--aspect={aspect}>
+      <div
+        class="media"
+        style:--aspect={aspect}
+        in:zoom={{ from: tileRect }}
+        out:zoom={{ from: tileRect, duration: 260 }}
+      >
+        {#key item.id}
+        <div class="slot" in:fade={{ duration: ms(180) }} out:fade={{ duration: ms(180) }}>
         {#if ready && item.kind === "video"}
-          {#key item.id}
-            <Player src={src(item.file)} file={item.file ?? ""} bind:full />
-          {/key}
+          <Player src={src(item.file)} file={item.file ?? ""} bind:full />
         {:else if ready}
           <img
             class="photo"
@@ -138,6 +170,8 @@
             </div>
           </div>
         {/if}
+        </div>
+        {/key}
       </div>
 
       {#if !full}
@@ -187,7 +221,6 @@
     grid-template-rows: auto 1fr auto;
     background: #0d0d0e;
     color: #f5f5f7;
-    animation: fade 0.15s ease-out;
   }
 
   .viewer.full {
@@ -202,12 +235,6 @@
 
   .bottombar[hidden] {
     display: none;
-  }
-
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
   }
 
   .topbar {
@@ -228,6 +255,13 @@
     font-size: 18px;
     font-weight: 600;
     background: rgba(255, 255, 255, 0.1);
+    transition:
+      background 0.15s,
+      transform 0.2s var(--ease-out);
+  }
+
+  .back:active {
+    transform: scale(0.96);
   }
 
   .back:hover {
@@ -261,10 +295,19 @@
     height: 64px;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.1);
+    transition:
+      background 0.15s,
+      opacity 0.2s,
+      transform 0.2s var(--ease-out);
   }
 
   .nav:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.2);
+  }
+
+  .nav:active:not(:disabled) {
+    transform: scale(0.9);
+    transition-duration: 0.06s;
   }
 
   .nav:disabled {
@@ -274,8 +317,16 @@
 
   .media {
     display: grid;
-    place-items: center;
     height: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  /* Each item fades in over the last; both fill the same cell. */
+  .slot {
+    grid-area: 1 / 1;
+    display: grid;
+    place-items: center;
     min-height: 0;
     min-width: 0;
     container-type: size;

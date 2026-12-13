@@ -3,8 +3,14 @@
   import { countLabel, dayLabel, groupByDay } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import Tile from "./Tile.svelte";
+  import { ms } from "$lib/motion";
+  import { fade } from "svelte/transition";
 
   const groups = $derived(groupByDay(store.shown));
+  /** Position of each group's first tile, for the cascade when tiles appear. */
+  const starts = $derived(
+    groups.reduce<number[]>((acc, g, i) => [...acc, i ? acc[i - 1] + groups[i - 1].items.length : 0], []),
+  );
 
   function open(item: Item) {
     store.viewing = item.id;
@@ -21,20 +27,22 @@
   }
 </script>
 
-<div class="days">
+{#key store.mode}
+<div class="days" in:fade={{ duration: ms(220) }}>
   {#if !groups.length && store.mode === "saved" && store.savedLoaded}
     <p class="none">Nothing Saved Yet</p>
   {/if}
-  {#each groups as group (group.day)}
+  {#each groups as group, g (group.day)}
     <section>
       <h2>
         {dayLabel(group.day)}
         <span>{countLabel(group.items)}</span>
       </h2>
       <div class="grid">
-        {#each group.items as item (item.id)}
+        {#each group.items as item, i (item.id)}
           <Tile
             {item}
+            order={starts[g] + i}
             showSaved={store.mode === "card"}
             selected={store.selected.has(item.id)}
             onopen={() => open(item)}
@@ -46,6 +54,7 @@
     </section>
   {/each}
 </div>
+{/key}
 
 <style>
   .days {

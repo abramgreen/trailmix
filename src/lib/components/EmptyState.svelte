@@ -50,6 +50,30 @@
     margin-bottom: 18px;
   }
 
+  /* Art, then title, then line, then buttons. */
+  .empty > :global(*) {
+    animation: rise 0.6s var(--ease-out) backwards;
+  }
+
+  .empty > :global(:nth-child(2)) {
+    animation-delay: 0.08s;
+  }
+
+  .empty > :global(:nth-child(3)) {
+    animation-delay: 0.16s;
+  }
+
+  .empty > :global(:nth-child(4)) {
+    animation-delay: 0.24s;
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+  }
+
   .card {
     fill: var(--surface);
     stroke: var(--muted);
@@ -78,6 +102,14 @@
 
   .badge {
     fill: var(--green);
+    transform-origin: 88px 90px;
+    animation: pop 0.5s 0.3s var(--ease-spring) backwards;
+  }
+
+  @keyframes pop {
+    from {
+      transform: scale(0);
+    }
   }
 
   .tick {
@@ -86,6 +118,15 @@
     stroke-width: 5;
     stroke-linecap: round;
     stroke-linejoin: round;
+    stroke-dasharray: 30;
+    animation: draw 0.4s 0.6s var(--ease-out) backwards;
+  }
+
+  /* The tick draws itself after the green dot pops in. */
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 30;
+    }
   }
 
   h1 {

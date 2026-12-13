@@ -17,6 +17,13 @@
   const session = $derived(store.session);
   const unsavedCount = $derived(store.items.filter((i) => !i.savedTo).length);
   const dev = import.meta.env.DEV;
+  let scroller = $state<HTMLElement>();
+
+  // Each view starts at the top.
+  $effect(() => {
+    store.mode;
+    scroller?.scrollTo({ top: 0 });
+  });
 
   onMount(() => {
     store.init();
@@ -39,14 +46,6 @@
   </button>
 {/snippet}
 
-{#snippet library()}
-  <main>
-    <Header onerase={() => (erase = "confirm")} />
-    <Grid />
-  </main>
-  <Viewer />
-{/snippet}
-
 <svelte:window onfocus={() => store.mode === "saved" && store.refreshSaved()} />
 
 {#if !store.loaded}
@@ -57,18 +56,20 @@
       <button class="btn btn-quiet" onclick={() => api.openTestFolder()}>Open Test Folder</button>
     {/if}
   </EmptyState>
-{:else if store.mode === "saved"}
-  {@render library()}
-{:else if session?.erased}
+{:else if store.mode === "card" && session?.erased}
   <EmptyState tone="done" title="Card Is Empty" line="You can take it out now.">
     {@render savedButton()}
   </EmptyState>
-{:else if !session?.items.length}
+{:else if store.mode === "card" && !session?.items.length}
   <EmptyState title="No Videos on This Card">
     {@render savedButton()}
   </EmptyState>
 {:else}
-  {@render library()}
+  <main bind:this={scroller}>
+    <Header onerase={() => (erase = "confirm")} />
+    <Grid />
+  </main>
+  <Viewer />
 {/if}
 
 {#if erase === "confirm"}
