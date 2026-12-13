@@ -35,12 +35,25 @@ Require-Command "cargo" "Install Rust (rustup) from https://rustup.rs/"
 Require-Command "rustup" "Install Rust (rustup) from https://rustup.rs/"
 
 Push-Location $root
+$originalKey = $env:TAURI_SIGNING_PRIVATE_KEY
 try {
   $buildOptions = @()
+  $officialRepo = "abramgreen/trailmix"
+  $defaultKey = Join-Path $HOME "trailmix.key"
+  if (!$ReleaseRepo -and ($originalKey -or (Test-Path -LiteralPath $defaultKey))) {
+    $ReleaseRepo = $officialRepo
+  }
   if ($ReleaseRepo) {
+    if (!$originalKey -and $ReleaseRepo -eq $officialRepo) {
+      $env:TAURI_SIGNING_PRIVATE_KEY = $defaultKey
+    }
     $key = $env:TAURI_SIGNING_PRIVATE_KEY
-    if (!$key -or !(Test-Path -LiteralPath "$key.pub" -PathType Leaf)) {
+    if (!$key -or !(Test-Path -LiteralPath $key -PathType Leaf) -or !(Test-Path -LiteralPath "$key.pub" -PathType Leaf)) {
       throw "Set TAURI_SIGNING_PRIVATE_KEY to the signing key path with its .pub file alongside."
+    }
+    $publicKey = (Get-Content -LiteralPath "$key.pub" -Raw).Trim()
+    if ($ReleaseRepo -eq $officialRepo -and $publicKey -cne (Get-Content src-tauri/updater.pub -Raw).Trim()) {
+      throw "The signing key does not match the public key for TrailMix releases."
     }
     $releaseBase = "https://github.com/$ReleaseRepo/releases"
     $targetArch = $triple.Split('-')[0]
@@ -48,7 +61,7 @@ try {
     $config = @{
       bundle = @{ createUpdaterArtifacts = $true }
       plugins = @{ updater = @{
-        pubkey = (Get-Content -LiteralPath "$key.pub" -Raw).Trim()
+        pubkey = $publicKey
         requireSignedVersion = $true
         endpoints = @("$releaseBase/latest/download/$manifestName")
         windows = @{ installMode = "quiet" }
@@ -59,7 +72,7 @@ try {
     [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 6))
     $buildOptions = @("--config", $configPath)
   } else {
-    Write-Warning "Building without updates. Set TRAILMIX_RELEASE_REPO for a signed release."
+    Write-Warning "No signing key found. Building a local installer without updates."
   }
 
   # 1. Frontend dependencies
@@ -164,5 +177,6 @@ try {
   Write-Host "  - Creates the Videos\Trail Cam folder and launches TrailMix"
 }
 finally {
+  $env:TAURI_SIGNING_PRIVATE_KEY = $originalKey
   Pop-Location
 }
