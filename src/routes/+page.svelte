@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api } from "$lib/api";
-  import { plural } from "$lib/format";
+  import { api, onCloseRequested, type CloseRequest } from "$lib/api";
+  import {
+    pendingSaveNotice,
+    remainingOnCardNotice,
+    unsavedEraseWarning,
+  } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import Dialog from "$lib/components/Dialog.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
@@ -13,9 +17,13 @@
 
   type EraseStep = "closed" | "confirm" | "erasing" | "locked" | "failed";
   let erase = $state<EraseStep>("closed");
+  let eraseSessionId = $state<number | null>(null);
+  let closePrompt = $state<CloseRequest | null>(null);
 
   const session = $derived(store.session);
-  const unsavedCount = $derived(store.items.filter((i) => !i.savedTo).length);
+  const unsavedItems = $derived(store.items.filter((i) => !i.savedTo));
+  const pendingSaves = $derived(store.pendingSaves);
+  const otherUnsaved = $derived(unsavedItems.filter((i) => !i.saveWanted));
   const dev = import.meta.env.DEV;
   let scroller = $state<HTMLElement>();
 
@@ -25,24 +33,107 @@
     scroller?.scrollTo({ top: 0 });
   });
 
-  onMount(() => {
-    store.init();
+  // Invalidate stale erase dialogs immediately when the session changes or card is removed.
+  $effect(() => {
+    if (erase === "closed") return;
+    const sid = store.session?.id ?? null;
+    const present = store.session?.present ?? false;
+    if (sid !== eraseSessionId) {
+      erase = "closed";
+      eraseSessionId = null;
+      return;
+    }
+    if (erase === "confirm" && !present) {
+      erase = "closed";
+      eraseSessionId = null;
+    }
   });
 
-  async function eraseCard() {
+  // Dismiss the close warning automatically once all pending saves finish.
+  $effect(() => {
+    if (closePrompt && pendingSaves.length === 0) {
+      closePrompt = null;
+    }
+  });
+
+  onMount(() => {
+    store.init();
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    onCloseRequested((req) => {
+      if (store.pendingSaves.length > 0) {
+        closePrompt = req;
+      } else {
+        api.confirmClose(req.quit);
+      }
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  });
+
+  function openErase() {
+    if (!session || !session.present) return;
+    eraseSessionId = session.id;
+    erase = "confirm";
+  }
+
+  function closeErase() {
+    erase = "closed";
+    eraseSessionId = null;
+  }
+
+  async function eraseCard(forceCancelSaves: boolean) {
+    const sid = eraseSessionId;
+    if (sid === null || store.session?.id !== sid) {
+      closeErase();
+      return;
+    }
     erase = "erasing";
     try {
-      await api.eraseCard();
-      erase = "closed";
+      await api.eraseCard(sid, forceCancelSaves);
+      if (eraseSessionId === sid) closeErase();
     } catch (e) {
-      erase = e === "locked" ? "locked" : "failed";
+      if (eraseSessionId !== sid || store.session?.id !== sid) {
+        closeErase();
+        return;
+      }
+      if (e === "savesPending") {
+        erase = "confirm";
+      } else if (e === "locked") {
+        erase = "locked";
+      } else if (e === "cardChanged") {
+        closeErase();
+        store.showToast({
+          message: "Different card detected. Nothing was erased.",
+          tone: "error",
+        });
+      } else if (e === "cardMissing") {
+        closeErase();
+        store.showToast({ message: "Put the card back in first.", tone: "error" });
+      } else if (e === "staleSession") {
+        closeErase();
+      } else {
+        erase = "failed";
+      }
     }
+  }
+
+  function confirmCloseAnyway() {
+    if (!closePrompt) return;
+    const quit = closePrompt.quit;
+    closePrompt = null;
+    api.confirmClose(quit);
   }
 </script>
 
 {#snippet savedButton()}
   <button class="btn btn-secondary" onclick={() => store.setMode("saved")}>
-    <Icon name="folder" />Saved Videos
+    <Icon name="folder" />View Saved
   </button>
 {/snippet}
 
@@ -61,29 +152,48 @@
     {@render savedButton()}
   </EmptyState>
 {:else if store.mode === "card" && !session?.items.length}
-  <EmptyState title="No Videos on This Card">
+  <EmptyState title="No Videos or Photos on This Card">
     {@render savedButton()}
   </EmptyState>
 {:else}
   <main bind:this={scroller}>
-    <Header onerase={() => (erase = "confirm")} />
+    <Header onerase={openErase} />
     <Grid />
   </main>
   <Viewer />
 {/if}
 
 {#if erase === "confirm"}
-  <Dialog title="Erase This Card?" onclose={() => (erase = "closed")}>
-    {#if unsavedCount}
-      <strong class="warn">{plural(unsavedCount, "video")} aren't saved.</strong> They'll be gone for good.
-    {:else}
-      Everything is saved.
-    {/if}
-    {#snippet actions()}
-      <button class="btn btn-secondary" onclick={() => (erase = "closed")}>Cancel</button>
-      <button class="btn btn-danger" onclick={eraseCard}><Icon name="trash" />Erase Card</button>
-    {/snippet}
-  </Dialog>
+  {#if pendingSaves.length}
+    <Dialog title="Still Saving" onclose={closeErase}>
+      <strong class="warn">{pendingSaveNotice(pendingSaves)}</strong>
+      {#if otherUnsaved.length}
+        {" "}{unsavedEraseWarning(otherUnsaved).lead}
+      {/if}
+      {" "}Erasing now will cancel unfinished saves and delete files for good.
+      {#snippet actions()}
+        <button class="btn btn-danger" onclick={() => eraseCard(true)}>
+          <Icon name="trash" />Erase Anyway
+        </button>
+        <button class="btn btn-primary" onclick={closeErase}>Keep Saving</button>
+      {/snippet}
+    </Dialog>
+  {:else}
+    <Dialog title="Erase This Card?" onclose={closeErase}>
+      {#if unsavedItems.length}
+        {@const warning = unsavedEraseWarning(unsavedItems)}
+        <strong class="warn">{warning.lead}</strong> {warning.tail}
+      {:else}
+        Everything is saved.
+      {/if}
+      {#snippet actions()}
+        <button class="btn btn-secondary" onclick={closeErase}>Cancel</button>
+        <button class="btn btn-danger" onclick={() => eraseCard(false)}>
+          <Icon name="trash" />Erase Card
+        </button>
+      {/snippet}
+    </Dialog>
+  {/if}
 {:else if erase === "erasing"}
   <Dialog title="Erasing…">
     {#snippet actions()}
@@ -91,17 +201,41 @@
     {/snippet}
   </Dialog>
 {:else if erase === "locked"}
-  <Dialog title="The Card Is Locked" onclose={() => (erase = "closed")}>
+  <Dialog title="The Card Is Locked" onclose={closeErase}>
     Slide the switch on its side up, then try again.
     {#snippet actions()}
-      <button class="btn btn-primary" onclick={() => (erase = "closed")}>OK</button>
+      <button class="btn btn-secondary" onclick={closeErase}>Close</button>
+      <button class="btn btn-primary" onclick={() => eraseCard(false)} disabled={!session?.present}>
+        Try Again
+      </button>
     {/snippet}
   </Dialog>
 {:else if erase === "failed"}
-  <Dialog title="Couldn't Erase Everything" onclose={() => (erase = "closed")}>
-    Some files are still on the card.
+  <Dialog title="Couldn't Erase Everything" onclose={closeErase}>
+    {remainingOnCardNotice(store.items)}
     {#snippet actions()}
-      <button class="btn btn-primary" onclick={() => (erase = "closed")}>OK</button>
+      <button class="btn btn-secondary" onclick={closeErase}>Close</button>
+      <button
+        class="btn btn-primary"
+        onclick={() => eraseCard(false)}
+        disabled={!session?.present || !store.items.length}
+      >
+        Try Again
+      </button>
+    {/snippet}
+  </Dialog>
+{/if}
+
+{#if closePrompt}
+  {@const quit = closePrompt.quit}
+  <Dialog title="Still Saving" onclose={() => (closePrompt = null)}>
+    <strong class="warn">{pendingSaveNotice(pendingSaves)}</strong>
+    {" "}{quit ? "Quitting" : "Closing"} now will cancel unfinished saves.
+    {#snippet actions()}
+      <button class="btn btn-danger" onclick={confirmCloseAnyway}>
+        {quit ? "Quit Anyway" : "Close Anyway"}
+      </button>
+      <button class="btn btn-primary" onclick={() => (closePrompt = null)}>Keep Saving</button>
     {/snippet}
   </Dialog>
 {/if}

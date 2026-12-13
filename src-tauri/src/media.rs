@@ -94,22 +94,99 @@ pub struct AudioStream {
     pub channels: u32,
 }
 
-pub async fn probe(tools: &Tools, input: &Path) -> Result<Probe, String> {
-    let mut cmd = proc::command(&tools.ffprobe);
-    cmd.args(["-v", "error", "-of", "json", "-show_streams", "-show_format"])
-        .arg(input)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| format!("could not start ffprobe: {e}"))?;
-    proc::adopt(&child);
-    let out = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
-        .await
-        .map_err(|_| "ffprobe timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+async fn run_cancellable_output(
+    mut cmd: Command,
+    timeout: Duration,
+    cancel: Option<&mut watch::Receiver<bool>>,
+    capture_stdout: bool,
+) -> Result<std::process::Output, RunError> {
+    if capture_stdout {
+        cmd.stdout(Stdio::piped());
+    } else {
+        cmd.stdout(Stdio::null());
     }
-    let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    cmd.stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| RunError::Failed(e.to_string()))?;
+    proc::adopt(&child);
+
+    let stdout_task = child.stdout.take().map(|mut s| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf).await;
+            buf
+        })
+    });
+    let stderr_task = child.stderr.take().map(|mut s| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf).await;
+            buf
+        })
+    });
+
+    let deadline = tokio::time::sleep(timeout);
+    tokio::pin!(deadline);
+
+    let status = match cancel {
+        Some(rx) => tokio::select! {
+            s = child.wait() => s.map_err(|e| RunError::Failed(e.to_string()))?,
+            _ = cancelled(rx) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(RunError::Cancelled);
+            }
+            _ = &mut deadline => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(RunError::Failed("timed out".into()));
+            }
+        },
+        None => tokio::select! {
+            s = child.wait() => s.map_err(|e| RunError::Failed(e.to_string()))?,
+            _ = &mut deadline => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(RunError::Failed("timed out".into()));
+            }
+        },
+    };
+
+    let stdout = match stdout_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let stderr = match stderr_task {
+        Some(t) => t.await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
+pub async fn probe(tools: &Tools, input: &Path) -> Result<Probe, String> {
+    match probe_cancellable(tools, input, None).await {
+        Ok(p) => Ok(p),
+        Err(RunError::Cancelled) => Err("cancelled".into()),
+        Err(RunError::Failed(e)) => Err(e),
+    }
+}
+
+pub async fn probe_cancellable(
+    tools: &Tools,
+    input: &Path,
+    cancel: Option<&mut watch::Receiver<bool>>,
+) -> Result<Probe, RunError> {
+    let mut cmd = proc::command(&tools.ffprobe);
+    cmd.args(["-v", "error", "-of", "json", "-show_streams", "-show_format"]).arg(input);
+    let out = run_cancellable_output(cmd, Duration::from_secs(30), cancel, true)
+        .await
+        .map_err(|e| match e {
+            RunError::Cancelled => RunError::Cancelled,
+            RunError::Failed(m) => RunError::Failed(format!("ffprobe: {m}")),
+        })?;
+    if !out.status.success() {
+        return Err(RunError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+    }
+    let json: Value = serde_json::from_slice(&out.stdout).map_err(|e| RunError::Failed(e.to_string()))?;
     Ok(parse_probe(&json))
 }
 
@@ -228,6 +305,20 @@ pub async fn thumbnail(
     out: &Path,
     duration: Option<f64>,
 ) -> Result<(), String> {
+    match thumbnail_cancellable(tools, input, out, duration, None).await {
+        Ok(()) => Ok(()),
+        Err(RunError::Cancelled) => Err("cancelled".into()),
+        Err(RunError::Failed(e)) => Err(e),
+    }
+}
+
+pub async fn thumbnail_cancellable(
+    tools: &Tools,
+    input: &Path,
+    out: &Path,
+    duration: Option<f64>,
+    cancel: Option<&mut watch::Receiver<bool>>,
+) -> Result<(), RunError> {
     let mut cmd = proc::command(&tools.ffmpeg);
     cmd.args(["-hide_banner", "-nostdin", "-y", "-v", "error"]);
     if duration.is_some_and(|d| d > 1.0) {
@@ -236,19 +327,12 @@ pub async fn thumbnail(
     cmd.arg("-i")
         .arg(input)
         .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-update", "1"])
-        .arg(out)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| format!("could not start ffmpeg: {e}"))?;
-    proc::adopt(&child);
-    let res = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
-        .await
-        .map_err(|_| "thumbnail timed out".to_string())?
-        .map_err(|e| e.to_string())?;
+        .arg(out);
+    let res = run_cancellable_output(cmd, Duration::from_secs(30), cancel, false).await?;
     if res.status.success() && out.is_file() {
         Ok(())
     } else {
-        Err(String::from_utf8_lossy(&res.stderr).trim().to_string())
+        Err(RunError::Failed(String::from_utf8_lossy(&res.stderr).trim().to_string()))
     }
 }
 

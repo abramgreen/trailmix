@@ -16,16 +16,33 @@ use std::{
     },
 };
 
-use session::{Core, SessionView};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use serde::Serialize;
+use session::{Core, ItemView, SessionView};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 type Shared<'a> = State<'a, Arc<Core>>;
 
 struct Quitting(AtomicBool);
+struct ForceClose(AtomicBool);
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CloseRequest {
+    quit: bool,
+}
 
 pub(crate) fn request_quit(app: &AppHandle) {
+    if app.state::<Arc<Core>>().pending_save_count() > 0 {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            ensure_main_window(&handle);
+            let _ = handle.emit("close-requested", CloseRequest { quit: true });
+        });
+        return;
+    }
     app.state::<Quitting>().0.store(true, Ordering::SeqCst);
+    app.state::<ForceClose>().0.store(true, Ordering::SeqCst);
     app.exit(0);
 }
 
@@ -48,6 +65,7 @@ fn ensure_main_window(app: &AppHandle) {
         log::error!("missing 'main' window config");
         return;
     };
+    app.state::<ForceClose>().0.store(false, Ordering::SeqCst);
     match WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
         Ok(w) => focus_window(&w),
         Err(e) => log::error!("could not open main window: {e}"),
@@ -61,30 +79,56 @@ pub(crate) fn open_main_window(app: &AppHandle) {
     let _ = app.run_on_main_thread(move || ensure_main_window(&handle));
 }
 
+/// User-initiated open (tray click, tray menu, or relaunch): shows the window
+/// and rediscovers any trail camera card that is still inserted.
+pub(crate) fn open_main_window_and_rediscover(app: &AppHandle) {
+    open_main_window(app);
+    let core = app.state::<Arc<Core>>().inner().clone();
+    std::thread::spawn(move || {
+        core.rediscover_if_idle();
+    });
+}
+
 #[tauri::command]
 fn get_session(core: Shared) -> Option<SessionView> {
     core.snapshot()
 }
 
 #[tauri::command]
-fn prioritize(core: Shared, id: u32) {
-    core.prioritize(id);
+fn prioritize(core: Shared, session_id: u64, id: u32) {
+    core.prioritize(session_id, id);
 }
 
 /// `ids: null` saves everything.
 #[tauri::command]
-fn save(core: Shared, ids: Option<Vec<u32>>) {
-    core.request_save(ids);
+fn save(core: Shared, session_id: u64, ids: Option<Vec<u32>>) -> Vec<ItemView> {
+    core.request_save(session_id, ids)
 }
 
 #[tauri::command]
-async fn save_original(core: Shared<'_>, id: u32) -> Result<(), String> {
-    core.save_original(id).await
+async fn save_original(core: Shared<'_>, session_id: u64, id: u32) -> Result<(), String> {
+    core.save_original(session_id, id).await
 }
 
 #[tauri::command]
-async fn erase_card(core: Shared<'_>) -> Result<(), String> {
-    core.erase().await
+async fn erase_card(
+    core: Shared<'_>,
+    session_id: u64,
+    force_cancel_saves: bool,
+) -> Result<(), String> {
+    core.erase(session_id, force_cancel_saves).await
+}
+
+#[tauri::command]
+fn confirm_close(app: AppHandle, window: WebviewWindow, quit: bool) {
+    if quit {
+        app.state::<Quitting>().0.store(true, Ordering::SeqCst);
+        app.state::<ForceClose>().0.store(true, Ordering::SeqCst);
+        app.exit(0);
+    } else {
+        app.state::<ForceClose>().0.store(true, Ordering::SeqCst);
+        let _ = window.close();
+    }
 }
 
 #[tauri::command]
@@ -157,7 +201,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if !argv.iter().any(|a| a == "--background") {
-                open_main_window(app);
+                open_main_window_and_rediscover(app);
             }
         }))
         .plugin(
@@ -182,6 +226,7 @@ pub fn run() {
         })
         .setup(move |app| {
             app.manage(Quitting(AtomicBool::new(false)));
+            app.manage(ForceClose(AtomicBool::new(false)));
             let paths = app.path();
             let tools = media::Tools::locate(paths.resource_dir().ok());
             log::info!("ffmpeg: {}", tools.ffmpeg.display());
@@ -217,8 +262,25 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window.state::<Arc<Core>>().close_session();
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    let force = window.state::<ForceClose>().0.swap(false, Ordering::SeqCst);
+                    let quitting = window.state::<Quitting>().0.load(Ordering::SeqCst);
+                    if !force
+                        && !quitting
+                        && window.state::<Arc<Core>>().pending_save_count() > 0
+                    {
+                        api.prevent_close();
+                        let _ = window.emit("close-requested", CloseRequest { quit: false });
+                    }
+                }
+                WindowEvent::Destroyed => {
+                    window.state::<Arc<Core>>().close_session();
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -227,6 +289,7 @@ pub fn run() {
             save,
             save_original,
             erase_card,
+            confirm_close,
             open_library,
             list_saved,
             show_file,

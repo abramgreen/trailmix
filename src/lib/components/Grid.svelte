@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, isReady, type Item } from "$lib/api";
+  import { isReady, type Item } from "$lib/api";
   import { countLabel, dayLabel, groupByDay } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import Tile from "./Tile.svelte";
@@ -14,7 +14,7 @@
 
   function open(item: Item) {
     store.viewing = item.id;
-    if (!isReady(item) && item.stage !== "failed") api.prioritize(item.id);
+    if (!isReady(item) && item.stage !== "failed") store.prioritize(item.id);
   }
 
   /** Dragging a selected tile drags the whole selection. */

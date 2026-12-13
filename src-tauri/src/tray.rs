@@ -9,7 +9,7 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{open_main_window, request_quit, session::Core};
+use crate::{open_main_window_and_rediscover, request_quit, session::Core};
 
 const ID_OPEN: &str = "open";
 const ID_LIBRARY: &str = "library";
@@ -18,7 +18,7 @@ const ID_QUIT: &str = "quit";
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, ID_OPEN, "Open TrailMix", true, None::<&str>)?;
-    let library = MenuItem::with_id(app, ID_LIBRARY, "Open Saved Videos Folder", true, None::<&str>)?;
+    let library = MenuItem::with_id(app, ID_LIBRARY, "Open Saved Folder", true, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(
         app,
         ID_AUTOSTART,
@@ -39,7 +39,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
-            ID_OPEN => open_main_window(app),
+            ID_OPEN => open_main_window_and_rediscover(app),
             ID_LIBRARY => {
                 let core = app.state::<Arc<Core>>();
                 let _ = std::fs::create_dir_all(&core.library.dir);
@@ -66,7 +66,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                open_main_window(tray.app_handle());
+                open_main_window_and_rediscover(tray.app_handle());
             }
         });
 

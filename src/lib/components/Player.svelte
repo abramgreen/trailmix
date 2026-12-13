@@ -42,6 +42,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (document.querySelector('[role="alertdialog"]')) return;
     if (e.key === " ") {
       e.preventDefault();
       toggle();

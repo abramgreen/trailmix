@@ -1,6 +1,14 @@
 <script lang="ts">
   import { api } from "$lib/api";
-  import { countLabel, nounFor, rangeLabel } from "$lib/format";
+  import {
+    countLabel,
+    failedCardNotice,
+    gettingReadyLabel,
+    mediaPhrase,
+    nounFor,
+    rangeLabel,
+    savedHeading,
+  } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import { ms } from "$lib/motion";
   import { fade, slide } from "svelte/transition";
@@ -12,13 +20,27 @@
   const saved = $derived(store.mode === "saved");
   const items = $derived(store.items);
   const present = $derived(store.session?.present ?? false);
+  const erased = $derived(store.session?.erased ?? false);
   const finished = $derived(items.filter((i) => i.stage === "ready" || i.stage === "failed").length);
   const working = $derived(
     items.reduce((sum, i) => sum + (i.stage === "working" ? i.progress : 0), 0),
   );
   const fraction = $derived(items.length ? (finished + working) / items.length : 1);
-  const unsaved = $derived(items.filter((i) => !i.savedTo && i.stage !== "failed"));
-  const saving = $derived(items.filter((i) => i.saveWanted).length);
+  const savableUnsaved = $derived(items.filter((i) => !i.savedTo && i.stage !== "failed"));
+  const unrequestedSavable = $derived(savableUnsaved.filter((i) => !i.saveWanted));
+  const unsavedFailed = $derived(items.filter((i) => !i.savedTo && i.stage === "failed"));
+  const savedCount = $derived(items.filter((i) => !!i.savedTo).length);
+  const savingItems = $derived(store.pendingSaves);
+  const needsCard = $derived(
+    finished < items.length || savingItems.some((i) => i.stage !== "ready"),
+  );
+  const allPrepared = $derived(items.length > 0 && finished === items.length);
+  const allSaved = $derived(
+    allPrepared &&
+      savingItems.length === 0 &&
+      savableUnsaved.length === 0 &&
+      unsavedFailed.length === 0,
+  );
   const picked = $derived(items.filter((i) => store.selected.has(i.id)));
 </script>
 
@@ -27,11 +49,15 @@
     {#key saved}
       <div class="title" in:fade={{ duration: ms(220) }}>
         {#if saved}
-          <h1>Saved Videos</h1>
-          {#if store.saved.length}<p>{countLabel(store.saved)} · {rangeLabel(store.saved)}</p>{/if}
+          <h1>{savedHeading(store.saved)}</h1>
+          {#if store.saved.length}
+            {@const range = rangeLabel(store.saved)}
+            <p>{countLabel(store.saved)}{range ? ` · ${range}` : ""}</p>
+          {/if}
         {:else}
+          {@const range = rangeLabel(items)}
           <h1>{store.session?.fromFolder ? "Test Folder" : "Trail Camera Card"}</h1>
-          <p>{countLabel(items)} · {rangeLabel(items)}</p>
+          <p>{countLabel(items)}{range ? ` · ${range}` : ""}</p>
         {/if}
       </div>
     {/key}
@@ -59,12 +85,18 @@
         <button class="btn btn-secondary" onclick={onerase} disabled={!present}>
           <Icon name="trash" />Erase Card
         </button>
-        {#if unsaved.length}
+        {#if unrequestedSavable.length}
           <button class="btn btn-primary" onclick={() => store.save()}>
             <Icon name="save" />Save All
           </button>
-        {:else}
+        {:else if savingItems.length}
+          <button class="btn btn-primary" disabled>
+            <span class="spinner small"></span>Saving…
+          </button>
+        {:else if allSaved}
           <button class="btn btn-done" disabled><Icon name="check" stroke={3} />All Saved</button>
+        {:else if allPrepared && savedCount > 0 && unsavedFailed.length > 0}
+          <button class="btn btn-partial" disabled>{savedCount} of {items.length} Saved</button>
         {/if}
       {/if}
     </div>
@@ -73,7 +105,7 @@
 
   {#if saved}
     <!-- card progress stays on the card view -->
-  {:else if !present && finished < items.length}
+  {:else if !present && needsCard}
     <div class="banner" transition:slide={{ duration: ms(250) }}>
       <Icon name="unplug" />
       <strong>Card taken out.</strong> Put it back in to finish.
@@ -81,12 +113,24 @@
   {:else if finished < items.length}
     <div class="status" transition:slide={{ duration: ms(250) }}>
       <div class="track"><div class="fill" style:width="{fraction * 100}%"></div></div>
-      <span>Getting videos ready… {finished} of {items.length}</span>
+      <span>
+        {gettingReadyLabel(items)} {finished} of {items.length}{#if savingItems.length} · Saving…{/if}
+      </span>
     </div>
-  {:else if saving}
+  {:else if savingItems.length}
     <div class="status" transition:slide={{ duration: ms(250) }}>
       <span class="spin"></span>
-      <span>Saving… {saving} left</span>
+      <span>Saving… {mediaPhrase(savingItems)} left</span>
+    </div>
+  {:else if unsavedFailed.length}
+    <div class="banner" transition:slide={{ duration: ms(250) }}>
+      <Icon name="warning" />
+      <span>{failedCardNotice(unsavedFailed, present && !erased)}</span>
+    </div>
+  {:else if allSaved}
+    <div class="done-line" transition:slide={{ duration: ms(250) }}>
+      <Icon name="check" size={20} stroke={3} />
+      <span>{present ? "All saved. You can take the card out now." : "All saved."}</span>
     </div>
   {/if}
 </header>
@@ -225,5 +269,30 @@
     background: var(--warn-bg);
     color: var(--warn-text);
     font-size: 17px;
+  }
+
+  .done-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--green) 12%, transparent);
+    color: var(--green);
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  .btn-partial {
+    background: var(--surface);
+    color: var(--muted);
+    border: 1px solid var(--line);
+  }
+
+  .spinner.small {
+    width: 18px;
+    height: 18px;
+    border-width: 2.5px;
   }
 </style>

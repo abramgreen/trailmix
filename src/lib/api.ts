@@ -35,6 +35,10 @@ export interface Session {
 
 export type Notice = { kind: "saveFailed" };
 
+export interface CloseRequest {
+  quit: boolean;
+}
+
 /** A file in the Saved Videos folder. */
 export interface SavedItem {
   kind: "video" | "photo";
@@ -54,10 +58,12 @@ export interface SavedThumb {
 
 export const api = {
   getSession: () => invoke<Session | null>("get_session"),
-  prioritize: (id: number) => invoke<void>("prioritize", { id }),
-  save: (ids: number[] | null) => invoke<void>("save", { ids }),
-  saveOriginal: (id: number) => invoke<void>("save_original", { id }),
-  eraseCard: () => invoke<void>("erase_card"),
+  prioritize: (sessionId: number, id: number) => invoke<void>("prioritize", { sessionId, id }),
+  save: (sessionId: number, ids: number[] | null) => invoke<Item[]>("save", { sessionId, ids }),
+  saveOriginal: (sessionId: number, id: number) => invoke<void>("save_original", { sessionId, id }),
+  eraseCard: (sessionId: number, forceCancelSaves: boolean) =>
+    invoke<void>("erase_card", { sessionId, forceCancelSaves }),
+  confirmClose: (quit: boolean) => invoke<void>("confirm_close", { quit }),
   openLibrary: () => invoke<void>("open_library"),
   listSaved: () => invoke<SavedItem[]>("list_saved"),
   showFile: (path: string) => invoke<void>("show_file", { path }),
@@ -77,6 +83,10 @@ export function onItem(cb: (i: Item) => void): Promise<UnlistenFn> {
 
 export function onNotice(cb: (n: Notice) => void): Promise<UnlistenFn> {
   return listen<Notice>("notice", (e) => cb(e.payload));
+}
+
+export function onCloseRequested(cb: (req: CloseRequest) => void): Promise<UnlistenFn> {
+  return listen<CloseRequest>("close-requested", (e) => cb(e.payload));
 }
 
 export function onSavedThumb(cb: (t: SavedThumb) => void): Promise<UnlistenFn> {

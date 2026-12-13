@@ -4,7 +4,7 @@
 
   const options: { mode: Mode; label: string; icon: IconName }[] = [
     { mode: "card", label: "This Card", icon: "card" },
-    { mode: "saved", label: "Saved Videos", icon: "folder" },
+    { mode: "saved", label: "Saved", icon: "folder" },
   ];
 
   let buttons = $state<Record<string, HTMLButtonElement>>({});

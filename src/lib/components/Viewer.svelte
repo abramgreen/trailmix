@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, isReady, src } from "$lib/api";
   import { dragOut } from "$lib/drag";
-  import { fullDateLabel, problemInfo } from "$lib/format";
+  import { allBackLabel, fullDateLabel, problemInfoFor } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { ms, zoom } from "$lib/motion";
@@ -15,8 +15,9 @@
   const next = $derived(index >= 0 ? store.shown[index + 1] : undefined);
   const ready = $derived(item ? isReady(item) : false);
   const noun = $derived(item?.kind === "photo" ? "Photo" : "Video");
+  const backLabel = $derived(allBackLabel(store.shown));
   const present = $derived(store.session?.present ?? false);
-  let savingOriginal = $state(false);
+  let savingOriginalId = $state<number | null>(null);
   // Width ÷ height of what's on screen, so any resolution fills the same space.
   let aspect = $state(16 / 9);
 
@@ -42,7 +43,7 @@
     if (id === undefined) return;
     store.viewing = id;
     const target = store.item(id);
-    if (target && !isReady(target) && target.stage !== "failed") api.prioritize(id);
+    if (target && !isReady(target) && target.stage !== "failed") store.prioritize(id);
   }
 
   // The item last on screen, so closing can shrink back into its tile.
@@ -68,22 +69,30 @@
   }
 
   async function saveOriginal(id: number) {
-    savingOriginal = true;
+    const sid = store.session?.id;
+    if (sid === undefined) return;
+    savingOriginalId = id;
     try {
-      await api.saveOriginal(id);
+      await api.saveOriginal(sid, id);
       store.showToast({ message: "Saved the original file" });
     } catch (e) {
       store.showToast({
-        message: e === "cardMissing" ? "Put the card back in first." : "Couldn't save this file.",
+        message:
+          e === "cardMissing"
+            ? "Put the card back in first."
+            : e === "cardChanged" || e === "staleSession"
+              ? "The card changed. Try again."
+              : "Couldn't save this file.",
         tone: "error",
       });
     } finally {
-      savingOriginal = false;
+      if (savingOriginalId === id) savingOriginalId = null;
     }
   }
 
   function onkeydown(e: KeyboardEvent) {
     if (!item) return;
+    if (document.querySelector('[role="alertdialog"]')) return;
     // Arrow keys on the position slider move through the video, not between videos.
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === "Escape") {
@@ -108,7 +117,7 @@
   >
     {#if !full}
       <div class="topbar">
-        <button class="back" onclick={close}><Icon name="back" size={26} />All Videos</button>
+        <button class="back" onclick={close}><Icon name="back" size={26} />{backLabel}</button>
         <div class="when">{fullDateLabel(item.taken)}</div>
         <div class="pos">{index + 1} of {store.shown.length}</div>
       </div>
@@ -147,16 +156,21 @@
             {#if item.thumb}<img src={src(item.thumb)} alt="" draggable="false" />{/if}
             <div class="note">
               {#if item.stage === "failed" && item.problem}
+                {@const info = problemInfoFor(item.problem, item.kind)}
                 <Icon name="warning" size={40} />
-                <strong>{problemInfo[item.problem].title}</strong>
-                {#if problemInfo[item.problem].hint}<span>{problemInfo[item.problem].hint}</span>{/if}
+                <strong>{info.title}</strong>
+                {#if info.hint}<span>{info.hint}</span>{/if}
                 {#if !item.savedTo}
                   <button
                     class="btn btn-secondary"
                     onclick={() => saveOriginal(item.id)}
-                    disabled={savingOriginal}
+                    disabled={savingOriginalId === item.id || item.saveWanted}
                   >
-                    <Icon name="save" />Save Original
+                    {#if savingOriginalId === item.id || item.saveWanted}
+                      <span class="spinner small"></span>Saving…
+                    {:else}
+                      <Icon name="save" />Save Original
+                    {/if}
                   </button>
                 {/if}
               {:else if !present}
@@ -185,7 +199,7 @@
       {#if ready}
         <div class="dragchip" use:dragOut={() => (item.file ? [item.file] : null)} role="button" tabindex="-1">
           {#if item.thumb}<img src={src(item.thumb)} alt="" draggable="false" />{/if}
-          <span>Drag to Facebook or YouTube</span>
+          <span>{item.kind === "photo" ? "Drag to Facebook" : "Drag to Facebook or YouTube"}</span>
           <Icon name="drag" />
         </div>
       {:else}

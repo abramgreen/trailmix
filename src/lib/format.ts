@@ -60,8 +60,10 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+type MediaItem = Pick<Item, "kind">;
+
 /** "17 videos, 3 photos" */
-export function countLabel(items: Item[]): string {
+export function countLabel(items: MediaItem[]): string {
   const videos = items.filter((i) => i.kind === "video").length;
   const photos = items.length - videos;
   const parts = [];
@@ -70,11 +72,108 @@ export function countLabel(items: Item[]): string {
   return parts.join(", ");
 }
 
-/** Noun for a set of items: "Videos", "Photos", or "" when mixed. */
-export function nounFor(items: Item[]): string {
+/** Natural prose count: "1 photo", "2 videos", or "2 videos and 1 photo". */
+export function mediaPhrase(items: MediaItem[]): string {
+  const videos = items.filter((i) => i.kind === "video").length;
+  const photos = items.length - videos;
+  if (videos && photos) return `${plural(videos, "video")} and ${plural(photos, "photo")}`;
+  if (photos) return plural(photos, "photo");
+  if (videos) return plural(videos, "video");
+  return "0 files";
+}
+
+/** Noun for a set of items: "Video"/"Videos", "Photo"/"Photos", or "Files" when mixed. */
+export function nounFor(items: MediaItem[]): string {
+  if (!items.length) return "";
   if (items.every((i) => i.kind === "video")) return items.length === 1 ? "Video" : "Videos";
   if (items.every((i) => i.kind === "photo")) return items.length === 1 ? "Photo" : "Photos";
-  return "";
+  return items.length === 1 ? "File" : "Files";
+}
+
+/** Back button label in the viewer: "All Videos", "All Photos", or "All Files". */
+export function allBackLabel(items: MediaItem[]): string {
+  if (!items.length) return "All Files";
+  if (items.every((i) => i.kind === "video")) return "All Videos";
+  if (items.every((i) => i.kind === "photo")) return "All Photos";
+  return "All Files";
+}
+
+/** Heading for the saved library view. */
+export function savedHeading(items: MediaItem[]): string {
+  if (!items.length) return "Saved Videos";
+  const hasVideo = items.some((i) => i.kind === "video");
+  const hasPhoto = items.some((i) => i.kind === "photo");
+  if (hasPhoto && hasVideo) return "Saved Photos & Videos";
+  if (hasPhoto) return "Saved Photos";
+  return "Saved Videos";
+}
+
+/** Progress wording while preparing card items. */
+export function gettingReadyLabel(items: MediaItem[]): string {
+  if (!items.length) return "Getting files ready…";
+  if (items.every((i) => i.kind === "video")) {
+    return items.length === 1 ? "Getting video ready…" : "Getting videos ready…";
+  }
+  if (items.every((i) => i.kind === "photo")) {
+    return items.length === 1 ? "Getting photo ready…" : "Getting photos ready…";
+  }
+  return "Getting photos and videos ready…";
+}
+
+/** Plain-language notice for failed card items, reassuring when originals remain on the card. */
+export function failedCardNotice(failedItems: MediaItem[], stillOnCard: boolean): string {
+  if (!failedItems.length) return "";
+  const head = `${mediaPhrase(failedItems)} couldn’t be opened.`;
+  if (!stillOnCard) return head;
+  const tail = failedItems.length === 1 ? "It’s still on your card." : "They’re still on your card.";
+  return `${head} ${tail}`;
+}
+
+/** Warning for unsaved items before erasing a card. */
+export function unsavedEraseWarning(unsavedItems: MediaItem[]): { lead: string; tail: string } {
+  const one = unsavedItems.length === 1;
+  return {
+    lead: `${mediaPhrase(unsavedItems)} ${one ? "isn’t" : "aren’t"} saved.`,
+    tail: `${one ? "It’ll" : "They’ll"} be gone for good.`,
+  };
+}
+
+/** Warning when saves (including queued conversions or original saves) are still running. */
+export function pendingSaveNotice(pendingItems: MediaItem[]): string {
+  const one = pendingItems.length === 1;
+  return `${mediaPhrase(pendingItems)} ${one ? "is" : "are"} still being saved.`;
+}
+
+/** Partial-erase notice listing remaining items still on the card. */
+export function remainingOnCardNotice(remainingItems: MediaItem[]): string {
+  if (!remainingItems.length) return "Some files are still on the card.";
+  const one = remainingItems.length === 1;
+  return `${mediaPhrase(remainingItems)} ${one ? "is" : "are"} still on the card.`;
+}
+
+/** Summary toast when a Save / Save All batch settles. */
+export function saveBatchSummary(
+  saved: MediaItem[],
+  failed: MediaItem[],
+  stillOnCard: boolean,
+): { message: string; tone?: "error"; showSavedAction: boolean } | null {
+  if (saved.length && !failed.length) {
+    return { message: `Saved ${mediaPhrase(saved)}`, showSavedAction: true };
+  }
+  if (saved.length && failed.length) {
+    return {
+      message: `Saved ${mediaPhrase(saved)}. ${failedCardNotice(failed, stillOnCard)}`,
+      showSavedAction: true,
+    };
+  }
+  if (failed.length) {
+    return {
+      message: failedCardNotice(failed, stillOnCard),
+      tone: "error",
+      showSavedAction: false,
+    };
+  }
+  return null;
 }
 
 export const problemShort: Record<Problem, string> = {
@@ -84,12 +183,19 @@ export const problemShort: Record<Problem, string> = {
   unplayable: "Open in Folder",
 };
 
-export const problemInfo: Record<Problem, { title: string; hint: string }> = {
-  damaged: { title: "This Video Is Damaged", hint: "The camera may have lost power." },
-  empty: { title: "This Video Is Empty", hint: "The camera recorded nothing." },
-  failed: { title: "Couldn't Open This Video", hint: "" },
-  unplayable: { title: "Can't Play This Here", hint: "" },
-};
+export function problemInfoFor(problem: Problem, kind: Item["kind"]): { title: string; hint: string } {
+  const noun = kind === "photo" ? "Photo" : "Video";
+  switch (problem) {
+    case "damaged":
+      return { title: `This ${noun} Is Damaged`, hint: "The camera may have lost power." };
+    case "empty":
+      return { title: `This ${noun} Is Empty`, hint: "The camera recorded nothing." };
+    case "failed":
+      return { title: `Couldn't Open This ${noun}`, hint: "" };
+    case "unplayable":
+      return { title: "Can't Play This Here", hint: "" };
+  }
+}
 
 export interface DayGroup {
   day: number;
