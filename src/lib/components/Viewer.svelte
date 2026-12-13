@@ -8,9 +8,9 @@
   import Player from "./Player.svelte";
 
   const item = $derived(store.item(store.viewing));
-  const index = $derived(store.viewing === null ? -1 : (store.byId.get(store.viewing) ?? -1));
-  const prev = $derived(index > 0 ? store.items[index - 1] : undefined);
-  const next = $derived(index >= 0 ? store.items[index + 1] : undefined);
+  const index = $derived(store.viewing === null ? -1 : (store.shownIndex.get(store.viewing) ?? -1));
+  const prev = $derived(index > 0 ? store.shown[index - 1] : undefined);
+  const next = $derived(index >= 0 ? store.shown[index + 1] : undefined);
   const ready = $derived(item ? isReady(item) : false);
   const noun = $derived(item?.kind === "photo" ? "Photo" : "Video");
   const present = $derived(store.session?.present ?? false);
@@ -83,7 +83,7 @@
       <div class="topbar">
         <button class="back" onclick={close}><Icon name="back" size={26} />All Videos</button>
         <div class="when">{fullDateLabel(item.taken)}</div>
-        <div class="pos">{index + 1} of {store.items.length}</div>
+        <div class="pos">{index + 1} of {store.shown.length}</div>
       </div>
     {/if}
 
@@ -163,7 +163,9 @@
           <button class="btn btn-quiet" onclick={() => api.showFile(item.savedTo!)}>
             <Icon name="folder" />Show in Folder
           </button>
-          <span class="saved"><Icon name="check" stroke={3} />Saved</span>
+          {#if store.mode === "card"}
+            <span class="saved"><Icon name="check" stroke={3} />Saved</span>
+          {/if}
         {:else if item.saveWanted}
           <button class="btn btn-primary" disabled><span class="spinner small"></span>Saving…</button>
         {:else if item.stage !== "failed"}

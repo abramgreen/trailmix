@@ -34,34 +34,41 @@
 </script>
 
 {#snippet savedButton()}
-  <button class="btn btn-secondary" onclick={() => api.openLibrary()}>
+  <button class="btn btn-secondary" onclick={() => store.setMode("saved")}>
     <Icon name="folder" />Saved Videos
   </button>
 {/snippet}
 
-{#if !store.loaded}
-  <!-- first paint -->
-{:else if !session}
-  <EmptyState title="Put In a Trail Camera Card">
-    {@render savedButton()}
-    {#if dev}
-      <button class="btn btn-quiet" onclick={() => api.openTestFolder()}>Open Test Folder</button>
-    {/if}
-  </EmptyState>
-{:else if session.erased}
-  <EmptyState tone="done" title="Card Is Empty" line="You can take it out now.">
-    {@render savedButton()}
-  </EmptyState>
-{:else if !session.items.length}
-  <EmptyState title="No Videos on This Card">
-    {@render savedButton()}
-  </EmptyState>
-{:else}
+{#snippet library()}
   <main>
     <Header onerase={() => (erase = "confirm")} />
     <Grid />
   </main>
   <Viewer />
+{/snippet}
+
+<svelte:window onfocus={() => store.mode === "saved" && store.refreshSaved()} />
+
+{#if !store.loaded}
+  <!-- first paint -->
+{:else if !session && !store.saved.length}
+  <EmptyState title="Put In a Trail Camera Card">
+    {#if dev}
+      <button class="btn btn-quiet" onclick={() => api.openTestFolder()}>Open Test Folder</button>
+    {/if}
+  </EmptyState>
+{:else if store.mode === "saved"}
+  {@render library()}
+{:else if session?.erased}
+  <EmptyState tone="done" title="Card Is Empty" line="You can take it out now.">
+    {@render savedButton()}
+  </EmptyState>
+{:else if !session?.items.length}
+  <EmptyState title="No Videos on This Card">
+    {@render savedButton()}
+  </EmptyState>
+{:else}
+  {@render library()}
 {/if}
 
 {#if erase === "confirm"}

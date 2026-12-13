@@ -3,9 +3,11 @@
   import { countLabel, nounFor, rangeLabel } from "$lib/format";
   import { store } from "$lib/store.svelte";
   import Icon from "./Icon.svelte";
+  import ModeSwitch from "./ModeSwitch.svelte";
 
   let { onerase }: { onerase: () => void } = $props();
 
+  const saved = $derived(store.mode === "saved");
   const items = $derived(store.items);
   const present = $derived(store.session?.present ?? false);
   const finished = $derived(items.filter((i) => i.stage === "ready" || i.stage === "failed").length);
@@ -21,12 +23,28 @@
 <header>
   <div class="top">
     <div class="title">
-      <h1>{store.session?.fromFolder ? "Test Folder" : "Trail Camera Card"}</h1>
-      <p>{countLabel(items)} · {rangeLabel(items)}</p>
+      {#if saved}
+        <h1>Saved Videos</h1>
+        {#if store.saved.length}<p>{countLabel(store.saved)} · {rangeLabel(store.saved)}</p>{/if}
+      {:else}
+        <h1>{store.session?.fromFolder ? "Test Folder" : "Trail Camera Card"}</h1>
+        <p>{countLabel(items)} · {rangeLabel(items)}</p>
+      {/if}
     </div>
 
+    {#if store.session}
+      <div class="switch"><ModeSwitch /></div>
+    {/if}
+
     <div class="actions">
-      {#if picked.length}
+      {#if saved}
+        {#if import.meta.env.DEV && !store.session}
+          <button class="btn btn-quiet" onclick={() => api.openTestFolder()}>Open Test Folder</button>
+        {/if}
+        <button class="btn btn-secondary" onclick={() => api.openLibrary()}>
+          <Icon name="folder" />Open Folder
+        </button>
+      {:else if picked.length}
         <button class="btn btn-quiet" onclick={() => store.selected.clear()}>Clear</button>
         <button class="btn btn-primary" onclick={() => store.save()}>
           <Icon name="save" />Save {picked.length}
@@ -35,9 +53,6 @@
       {:else}
         <button class="btn btn-secondary" onclick={onerase} disabled={!present}>
           <Icon name="trash" />Erase Card
-        </button>
-        <button class="btn btn-secondary" onclick={() => api.openLibrary()}>
-          <Icon name="folder" />Saved Videos
         </button>
         {#if unsaved.length}
           <button class="btn btn-primary" onclick={() => store.save()}>
@@ -50,7 +65,9 @@
     </div>
   </div>
 
-  {#if !present && finished < items.length}
+  {#if saved}
+    <!-- card progress stays on the card view -->
+  {:else if !present && finished < items.length}
     <div class="banner">
       <Icon name="unplug" />
       <strong>Card taken out.</strong> Put it back in to finish.
@@ -80,11 +97,32 @@
   }
 
   .top {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-areas: "title switch actions";
     align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    flex-wrap: wrap;
+    gap: 16px 24px;
+  }
+
+  .title {
+    grid-area: title;
+    min-width: 0;
+  }
+
+  .switch {
+    grid-area: switch;
+  }
+
+  /* Not enough room for all three side by side: switch goes on top. */
+  @media (max-width: 1080px) {
+    .top {
+      grid-template-columns: 1fr auto;
+      grid-template-areas: "switch switch" "title actions";
+    }
+
+    .switch {
+      justify-self: start;
+    }
   }
 
   h1 {
@@ -102,6 +140,8 @@
   }
 
   .actions {
+    grid-area: actions;
+    justify-self: end;
     display: flex;
     gap: 10px;
     align-items: center;

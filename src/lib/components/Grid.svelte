@@ -4,7 +4,7 @@
   import { store } from "$lib/store.svelte";
   import Tile from "./Tile.svelte";
 
-  const groups = $derived(groupByDay(store.items));
+  const groups = $derived(groupByDay(store.shown));
 
   function open(item: Item) {
     store.viewing = item.id;
@@ -15,13 +15,16 @@
   function dragPaths(item: Item): string[] | null {
     if (!isReady(item)) return null;
     if (store.selected.has(item.id) && store.selected.size > 1) {
-      return store.items.filter((i) => store.selected.has(i.id) && isReady(i)).map((i) => i.file!);
+      return store.shown.filter((i) => store.selected.has(i.id) && isReady(i)).map((i) => i.file!);
     }
     return [item.file!];
   }
 </script>
 
 <div class="days">
+  {#if !groups.length && store.mode === "saved" && store.savedLoaded}
+    <p class="none">Nothing Saved Yet</p>
+  {/if}
   {#each groups as group (group.day)}
     <section>
       <h2>
@@ -32,6 +35,7 @@
         {#each group.items as item (item.id)}
           <Tile
             {item}
+            showSaved={store.mode === "card"}
             selected={store.selected.has(item.id)}
             onopen={() => open(item)}
             ontoggle={() => store.toggle(item.id)}
@@ -46,6 +50,14 @@
 <style>
   .days {
     padding: 8px 32px 48px;
+  }
+
+  .none {
+    margin: 18vh 0 0;
+    text-align: center;
+    font-size: 24px;
+    font-weight: 600;
+    color: var(--muted);
   }
 
   section {

@@ -2,7 +2,8 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Stage = "found" | "checking" | "waiting" | "working" | "ready" | "failed";
-export type Problem = "damaged" | "empty" | "failed";
+/** `unplayable`: a saved file the window can't play (e.g. a saved original). */
+export type Problem = "damaged" | "empty" | "failed" | "unplayable";
 
 export interface Item {
   id: number;
@@ -34,6 +35,23 @@ export interface Session {
 
 export type Notice = { kind: "saveFailed" };
 
+/** A file in the Saved Videos folder. */
+export interface SavedItem {
+  kind: "video" | "photo";
+  name: string;
+  taken: number;
+  file: string;
+  thumb: string | null;
+  duration: number | null;
+  playable: boolean;
+}
+
+export interface SavedThumb {
+  file: string;
+  thumb: string | null;
+  duration: number | null;
+}
+
 export const api = {
   getSession: () => invoke<Session | null>("get_session"),
   prioritize: (id: number) => invoke<void>("prioritize", { id }),
@@ -41,6 +59,7 @@ export const api = {
   saveOriginal: (id: number) => invoke<void>("save_original", { id }),
   eraseCard: () => invoke<void>("erase_card"),
   openLibrary: () => invoke<void>("open_library"),
+  listSaved: () => invoke<SavedItem[]>("list_saved"),
   showFile: (path: string) => invoke<void>("show_file", { path }),
   dragFiles: (paths: string[]) => invoke<boolean>("drag_files", { paths }),
   openTestFolder: () => invoke<void>("open_test_folder"),
@@ -58,6 +77,10 @@ export function onItem(cb: (i: Item) => void): Promise<UnlistenFn> {
 
 export function onNotice(cb: (n: Notice) => void): Promise<UnlistenFn> {
   return listen<Notice>("notice", (e) => cb(e.payload));
+}
+
+export function onSavedThumb(cb: (t: SavedThumb) => void): Promise<UnlistenFn> {
+  return listen<SavedThumb>("savedThumb", (e) => cb(e.payload));
 }
 
 /** URL for a file on disk, served by the app's `media://` protocol (supports seeking). */

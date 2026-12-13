@@ -2,6 +2,7 @@ mod dragout;
 mod library;
 mod media;
 mod proc;
+mod saved;
 mod serve;
 mod session;
 mod watcher;
@@ -51,6 +52,13 @@ fn open_library(app: tauri::AppHandle, core: Shared) -> Result<(), String> {
 #[tauri::command]
 fn show_file(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
     app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+}
+
+/// Everything in the Saved Videos folder, newest first.
+#[tauri::command]
+async fn list_saved(saved: State<'_, Arc<saved::Saved>>) -> Result<Vec<saved::SavedItem>, String> {
+    let saved = saved.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || saved.list()).await.map_err(|e| e.to_string())
 }
 
 /// Starts a native drag of real files, so they can be dropped on a
@@ -129,10 +137,14 @@ pub fn run() {
                 .join("Trail Cam");
             let library = library::Library::open(library_dir.clone(), paths.app_data_dir()?.join("saved.json"));
             let cache_root = paths.app_local_data_dir()?.join("cache");
+            // Kept between runs, unlike the cache.
+            let thumbs_dir = paths.app_local_data_dir()?.join("thumbs");
+            let saved = saved::Saved::new(app.handle().clone(), tools.clone(), library_dir.clone(), thumbs_dir.clone());
 
             let core = Core::new(app.handle().clone(), tools, library, cache_root.clone());
-            app.manage(serve::Roots::new(&[&cache_root, &library_dir]));
+            app.manage(serve::Roots::new(&[&cache_root, &library_dir, &thumbs_dir]));
             app.manage(core.clone());
+            app.manage(saved);
 
             // Development shortcut: TRAILMIX_TEST_CARD=<folder> acts like a card.
             if let Ok(folder) = std::env::var("TRAILMIX_TEST_CARD") {
@@ -149,6 +161,7 @@ pub fn run() {
             save_original,
             erase_card,
             open_library,
+            list_saved,
             show_file,
             drag_files,
             open_test_folder,

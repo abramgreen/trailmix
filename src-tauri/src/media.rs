@@ -16,6 +16,7 @@ use tokio::{
 
 use crate::proc;
 
+#[derive(Clone)]
 pub struct Tools {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,

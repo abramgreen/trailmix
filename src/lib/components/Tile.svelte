@@ -6,12 +6,15 @@
 
   let {
     item,
+    showSaved = true,
     selected,
     onopen,
     ontoggle,
     dragPaths,
   }: {
     item: Item;
+    /** The "Saved" badge; pointless when everything shown is saved. */
+    showSaved?: boolean;
     selected: boolean;
     onopen: () => void;
     ontoggle: () => void;
@@ -56,7 +59,7 @@
       {/if}
     </span>
 
-    {#if item.savedTo}
+    {#if item.savedTo && showSaved}
       <span class="badge saved"><Icon name="check" size={15} stroke={3} />Saved</span>
     {:else if item.saveWanted}
       <span class="badge saving">Saving…</span>

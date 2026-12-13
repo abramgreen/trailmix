@@ -43,7 +43,7 @@ TrailMix.exe (always running, tray icon)
 - `card.rs`: erases and ejects the card.
 - `tray.rs`, `lib.rs`: app lifecycle and plugins.
 
-Window → app commands: `prioritize(id)`, `save(ids)`, `save_all`, `save_original(id)`, `erase_card`, `eject`, `open_library`, `set_library_dir`.
+Window → app commands: `prioritize(id)`, `save(ids)`, `save_all`, `save_original(id)`, `erase_card`, `eject`, `open_library`, `list_saved` (Saved Videos view: walks the library folder; thumbnails and lengths kept in `thumbs\`, which survives restarts), `set_library_dir`.
 
 App → window events: `session-started`, `item-thumb`, `item-progress`, `item-ready`, `item-failed`, `item-saved`, `card-removed`, `card-returned`.
 

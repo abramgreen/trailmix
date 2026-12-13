@@ -15,6 +15,7 @@
     close: "M6 6l12 12M18 6L6 18",
     save: "M12 4v11M7 10.5l5 5 5-5M5 19.5h14",
     unplug: "M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5M3 3l18 18",
+    card: "M6.5 3H15l4 4v12.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3zM9 6.5v3M12 6.5v3M15 8v1.5",
     drag: "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01",
   } as const;
   export type IconName = keyof typeof paths;

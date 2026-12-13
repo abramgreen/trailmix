@@ -81,12 +81,14 @@ export const problemShort: Record<Problem, string> = {
   damaged: "Damaged",
   empty: "Empty",
   failed: "Couldn't Open",
+  unplayable: "Open in Folder",
 };
 
 export const problemInfo: Record<Problem, { title: string; hint: string }> = {
   damaged: { title: "This Video Is Damaged", hint: "The camera may have lost power." },
   empty: { title: "This Video Is Empty", hint: "The camera recorded nothing." },
   failed: { title: "Couldn't Open This Video", hint: "" },
+  unplayable: { title: "Can't Play This Here", hint: "" },
 };
 
 export interface DayGroup {

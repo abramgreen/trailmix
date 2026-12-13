@@ -30,8 +30,8 @@ use crate::{
 
 const CHECK_WORKERS: usize = 4;
 const READY_WORKERS: usize = 2;
-const VIDEO_EXTS: &[&str] = &["avi", "mp4", "mov", "m4v", "mkv", "mts", "3gp", "wmv"];
-const PHOTO_EXTS: &[&str] = &["jpg", "jpeg"];
+pub(crate) const VIDEO_EXTS: &[&str] = &["avi", "mp4", "mov", "m4v", "mkv", "mts", "3gp", "wmv"];
+pub(crate) const PHOTO_EXTS: &[&str] = &["jpg", "jpeg"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
