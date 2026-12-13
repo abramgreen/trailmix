@@ -3,7 +3,9 @@
   import { dragOut } from "$lib/drag";
   import { fullDateLabel, problemInfo } from "$lib/format";
   import { store } from "$lib/store.svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "./Icon.svelte";
+  import Player from "./Player.svelte";
 
   const item = $derived(store.item(store.viewing));
   const index = $derived(store.viewing === null ? -1 : (store.byId.get(store.viewing) ?? -1));
@@ -15,6 +17,20 @@
   let savingOriginal = $state(false);
   // Width ÷ height of what's on screen, so any resolution fills the same space.
   let aspect = $state(16 / 9);
+
+  // Full screen: the window goes full screen and only the player shows.
+  let full = $state(false);
+  const showingVideo = $derived(ready && item?.kind === "video");
+
+  $effect(() => {
+    if (full && !showingVideo) full = false;
+  });
+
+  $effect(() => {
+    getCurrentWindow()
+      .setFullscreen(full)
+      .catch((e) => api.log("warn", `setFullscreen: ${e}`));
+  });
 
   function fit(w: number, h: number) {
     if (w > 0 && h > 0) aspect = w / h;
@@ -28,6 +44,7 @@
   }
 
   function close() {
+    full = false;
     store.viewing = null;
   }
 
@@ -48,8 +65,12 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (!item) return;
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowLeft") go(prev?.id);
+    // Arrow keys on the position slider move through the video, not between videos.
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.key === "Escape") {
+      if (full) full = false;
+      else close();
+    } else if (e.key === "ArrowLeft") go(prev?.id);
     else if (e.key === "ArrowRight") go(next?.id);
   }
 </script>
@@ -57,33 +78,26 @@
 <svelte:window {onkeydown} />
 
 {#if item}
-  <div class="viewer" role="dialog" aria-modal="true" aria-label={fullDateLabel(item.taken)}>
-    <div class="topbar">
-      <button class="back" onclick={close}><Icon name="back" size={26} />All Videos</button>
-      <div class="when">{fullDateLabel(item.taken)}</div>
-      <div class="pos">{index + 1} of {store.items.length}</div>
-    </div>
+  <div class="viewer" class:full role="dialog" aria-modal="true" aria-label={fullDateLabel(item.taken)}>
+    {#if !full}
+      <div class="topbar">
+        <button class="back" onclick={close}><Icon name="back" size={26} />All Videos</button>
+        <div class="when">{fullDateLabel(item.taken)}</div>
+        <div class="pos">{index + 1} of {store.items.length}</div>
+      </div>
+    {/if}
 
     <div class="stage">
-      <button class="nav" onclick={() => go(prev?.id)} disabled={!prev} aria-label="Previous">
-        <Icon name="back" size={34} />
-      </button>
+      {#if !full}
+        <button class="nav" onclick={() => go(prev?.id)} disabled={!prev} aria-label="Previous">
+          <Icon name="back" size={34} />
+        </button>
+      {/if}
 
       <div class="media" style:--aspect={aspect}>
         {#if ready && item.kind === "video"}
           {#key item.id}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video
-              src={src(item.file)}
-              controls
-              autoplay
-              playsinline
-              onloadedmetadata={(e) => fit(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
-              onerror={(e) => {
-                const err = (e.currentTarget as HTMLVideoElement).error;
-                api.log("error", `video error ${err?.code} for ${item.file}: ${err?.message}`);
-              }}
-            ></video>
+            <Player src={src(item.file)} file={item.file ?? ""} bind:full />
           {/key}
         {:else if ready}
           <img
@@ -126,12 +140,14 @@
         {/if}
       </div>
 
-      <button class="nav" onclick={() => go(next?.id)} disabled={!next} aria-label="Next">
-        <Icon name="next" size={34} />
-      </button>
+      {#if !full}
+        <button class="nav" onclick={() => go(next?.id)} disabled={!next} aria-label="Next">
+          <Icon name="next" size={34} />
+        </button>
+      {/if}
     </div>
 
-    <div class="bottombar">
+    <div class="bottombar" hidden={full}>
       {#if ready}
         <div class="dragchip" use:dragOut={() => (item.file ? [item.file] : null)} role="button" tabindex="-1">
           {#if item.thumb}<img src={src(item.thumb)} alt="" draggable="false" />{/if}
@@ -170,6 +186,20 @@
     background: #0d0d0e;
     color: #f5f5f7;
     animation: fade 0.15s ease-out;
+  }
+
+  .viewer.full {
+    grid-template-rows: 1fr;
+    background: #000;
+  }
+
+  .full .stage {
+    grid-template-columns: 1fr;
+    padding: 0;
+  }
+
+  .bottombar[hidden] {
+    display: none;
   }
 
   @keyframes fade {
@@ -249,8 +279,7 @@
     container-type: size;
   }
 
-  /* As big as fits, whatever the resolution: small videos scale up too. */
-  video,
+  /* As big as fits, whatever the resolution: small photos scale up too. */
   .photo {
     width: min(100cqw, 100cqh * var(--aspect));
     height: auto;

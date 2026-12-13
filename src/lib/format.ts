@@ -43,6 +43,12 @@ export function rangeLabel(items: Item[]): string {
   return `${md(a)} – ${md(b)}`;
 }
 
+/** Player clock: "0:00", "1:05". Rounds down, unlike durationLabel. */
+export function clock(seconds: number): string {
+  const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 export function durationLabel(seconds: number | null): string {
   if (seconds == null) return "";
   const s = Math.max(1, Math.round(seconds));

@@ -2,6 +2,10 @@
   const paths = {
     check: "M5 12.5l4.5 4.5L19 7.5",
     play: "M8 5.5v13l11-6.5z",
+    pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
+    replay: "M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4.5H9",
+    expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+    shrink: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
     trash: "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5",
     folder: "M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z",
     back: "M15 5l-7 7 7 7",
@@ -24,7 +28,7 @@
   width={size}
   height={size}
   viewBox="0 0 24 24"
-  fill={name === "play" ? "currentColor" : "none"}
+  fill={name === "play" || name === "pause" ? "currentColor" : "none"}
   stroke="currentColor"
   stroke-width={name === "drag" ? 3.2 : stroke}
   stroke-linecap="round"
