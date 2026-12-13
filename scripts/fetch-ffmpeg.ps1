@@ -10,6 +10,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $platform = if ($Arch -eq "arm64") { "winarm64" } else { "win64" }
 $name = "ffmpeg-master-latest-$platform-gpl-shared"
@@ -22,8 +23,8 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
   $zip = Join-Path $tmp "$name.zip"
   Write-Host "Downloading $base/$name.zip"
-  Invoke-WebRequest "$base/$name.zip" -OutFile $zip
-  Invoke-WebRequest "$base/checksums.sha256" -OutFile (Join-Path $tmp "checksums.sha256")
+  Invoke-WebRequest -UseBasicParsing "$base/$name.zip" -OutFile $zip
+  Invoke-WebRequest -UseBasicParsing "$base/checksums.sha256" -OutFile (Join-Path $tmp "checksums.sha256")
 
   $expected = (Get-Content (Join-Path $tmp "checksums.sha256") |
     Where-Object { $_ -match "\s\*?$([regex]::Escape("$name.zip"))$" } |

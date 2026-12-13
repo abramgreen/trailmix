@@ -19,7 +19,7 @@ use std::{
 
 use chrono::{DateTime, Local};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::{watch, Notify};
 
 use crate::{
@@ -386,6 +386,15 @@ impl Core {
         });
     }
 
+    /// Called when the main window closes so background workers stop and
+    /// temporary cache files are removed while TrailMix stays in the tray.
+    pub fn close_session(&self) {
+        if let Some(old) = self.lock().take() {
+            log::info!("window closed; retiring session {}", old.id);
+            self.retire(old);
+        }
+    }
+
     /// App is quitting: stop everything and delete the whole cache.
     pub fn shutdown(&self) {
         if let Some(s) = self.lock().take() {
@@ -408,15 +417,7 @@ impl Core {
     }
 
     fn bring_to_front(&self) {
-        if let Some(w) = self.app.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            // Windows often refuses plain focus requests from background
-            // apps; briefly going always-on-top gets around it.
-            let _ = w.set_always_on_top(true);
-            let _ = w.set_focus();
-            let _ = w.set_always_on_top(false);
-        }
+        crate::open_main_window(&self.app);
     }
 
     // ------------------------------------------------------------ commands

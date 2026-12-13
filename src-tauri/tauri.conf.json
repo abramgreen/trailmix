@@ -18,7 +18,8 @@
         "height": 800,
         "minWidth": 760,
         "minHeight": 560,
-        "center": true
+        "center": true,
+        "create": false
       }
     ],
     "security": {
@@ -38,8 +39,16 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "nsis/hooks.nsh",
+        "compression": "lzma"
       }
     },
     "resources": {

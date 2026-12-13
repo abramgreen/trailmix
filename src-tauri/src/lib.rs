@@ -5,15 +5,61 @@ mod proc;
 mod saved;
 mod serve;
 mod session;
+mod tray;
 mod watcher;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 use session::{Core, SessionView};
-use tauri::{Manager, RunEvent, State, WebviewWindow};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 type Shared<'a> = State<'a, Arc<Core>>;
+
+struct Quitting(AtomicBool);
+
+pub(crate) fn request_quit(app: &AppHandle) {
+    app.state::<Quitting>().0.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+fn focus_window(w: &WebviewWindow) {
+    let _ = w.unminimize();
+    let _ = w.show();
+    // Windows often refuses plain focus requests from background
+    // apps; briefly going always-on-top gets around it.
+    let _ = w.set_always_on_top(true);
+    let _ = w.set_focus();
+    let _ = w.set_always_on_top(false);
+}
+
+fn ensure_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        focus_window(&w);
+        return;
+    }
+    let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else {
+        log::error!("missing 'main' window config");
+        return;
+    };
+    match WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()) {
+        Ok(w) => focus_window(&w),
+        Err(e) => log::error!("could not open main window: {e}"),
+    }
+}
+
+/// Shows the main window, creating a fresh WebView2 window if it was closed
+/// or TrailMix was started in `--background` mode.
+pub(crate) fn open_main_window(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || ensure_main_window(&handle));
+}
 
 #[tauri::command]
 fn get_session(core: Shared) -> Option<SessionView> {
@@ -106,7 +152,14 @@ async fn open_test_folder(app: tauri::AppHandle, core: Shared<'_>) -> Result<(),
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let start_in_background = std::env::args().any(|a| a == "--background");
+
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if !argv.iter().any(|a| a == "--background") {
+                open_main_window(app);
+            }
+        }))
         .plugin(
             tauri_plugin_log::Builder::new()
                 .clear_targets()
@@ -127,7 +180,8 @@ pub fn run() {
                 responder.respond(serve::handle(&roots, &request));
             });
         })
-        .setup(|app| {
+        .setup(move |app| {
+            app.manage(Quitting(AtomicBool::new(false)));
             let paths = app.path();
             let tools = media::Tools::locate(paths.resource_dir().ok());
             log::info!("ffmpeg: {}", tools.ffmpeg.display());
@@ -146,6 +200,14 @@ pub fn run() {
             app.manage(core.clone());
             app.manage(saved);
 
+            tray::setup(app.handle())?;
+
+            if !start_in_background {
+                ensure_main_window(app.handle());
+            } else {
+                log::info!("started in background mode (system tray)");
+            }
+
             // Development shortcut: TRAILMIX_TEST_CARD=<folder> acts like a card.
             if let Ok(folder) = std::env::var("TRAILMIX_TEST_CARD") {
                 let core = core.clone();
@@ -153,6 +215,11 @@ pub fn run() {
             }
             watcher::spawn(core);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.state::<Arc<Core>>().close_session();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_session,
@@ -170,9 +237,15 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building TrailMix");
 
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            if !app.state::<Quitting>().0.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             app.state::<Arc<Core>>().shutdown();
         }
+        _ => {}
     });
 }

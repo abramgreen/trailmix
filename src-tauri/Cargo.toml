@@ -25,9 +25,10 @@ tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
 log = "0.4.35"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_SystemServices", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Diagnostics_Debug"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_SystemServices", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_Registry"] }
 percent-encoding = "2"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
