@@ -6,6 +6,7 @@ mod saved;
 mod serve;
 mod session;
 mod tray;
+mod updates;
 mod watcher;
 
 use std::{
@@ -225,6 +226,10 @@ pub fn run() {
             });
         })
         .setup(move |app| {
+            if app.config().plugins.0.contains_key("updater") {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            app.manage(updates::Pending::default());
             app.manage(Quitting(AtomicBool::new(false)));
             app.manage(ForceClose(AtomicBool::new(false)));
             let paths = app.path();
@@ -284,6 +289,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
             get_session,
             prioritize,
             save,

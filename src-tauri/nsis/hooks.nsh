@@ -86,7 +86,14 @@
   ; 4. For silent installs (/S), start TrailMix in the tray right away.
   ;    Interactive installs launch TrailMix from the Finish page checkbox.
   ${If} ${Silent}
-    Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --background'
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/UPDATE" $1
+    ${If} ${Errors}
+      Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --background'
+    ${Else}
+      Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+    ${EndIf}
   ${EndIf}
 
   Pop $1

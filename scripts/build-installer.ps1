@@ -9,6 +9,7 @@
 
 param(
   [ValidateSet("x64", "arm64")] [string] $Arch = "x64",
+  [ValidatePattern('^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$')] [string] $ReleaseRepo = $env:TRAILMIX_RELEASE_REPO,
   [string] $FfmpegTag = "latest",
   [switch] $RefreshFfmpeg,
   [switch] $SkipFrontendInstall
@@ -35,6 +36,32 @@ Require-Command "rustup" "Install Rust (rustup) from https://rustup.rs/"
 
 Push-Location $root
 try {
+  $buildOptions = @()
+  if ($ReleaseRepo) {
+    $key = $env:TAURI_SIGNING_PRIVATE_KEY
+    if (!$key -or !(Test-Path -LiteralPath "$key.pub" -PathType Leaf)) {
+      throw "Set TAURI_SIGNING_PRIVATE_KEY to the signing key path with its .pub file alongside."
+    }
+    $releaseBase = "https://github.com/$ReleaseRepo/releases"
+    $targetArch = $triple.Split('-')[0]
+    $manifestName = "latest-$targetArch.json"
+    $config = @{
+      bundle = @{ createUpdaterArtifacts = $true }
+      plugins = @{ updater = @{
+        pubkey = (Get-Content -LiteralPath "$key.pub" -Raw).Trim()
+        requireSignedVersion = $true
+        endpoints = @("$releaseBase/latest/download/$manifestName")
+        windows = @{ installMode = "quiet" }
+      } }
+    }
+    $target = New-Item -ItemType Directory -Force -Path "src-tauri/target"
+    $configPath = Join-Path $target.FullName "updater-$Arch.json"
+    [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 6))
+    $buildOptions = @("--config", $configPath)
+  } else {
+    Write-Warning "Building without updates. Set TRAILMIX_RELEASE_REPO for a signed release."
+  }
+
   # 1. Frontend dependencies
   if (-not $SkipFrontendInstall -and -not (Test-Path (Join-Path $root "node_modules"))) {
     Write-Host "==> Installing JavaScript dependencies (pnpm install)" -ForegroundColor Cyan
@@ -82,7 +109,7 @@ try {
 
   # 4. Build the Tauri app & NSIS installer
   Write-Host "==> Running pnpm tauri build --target $triple --bundles nsis" -ForegroundColor Cyan
-  & pnpm tauri build --target $triple --bundles nsis
+  & pnpm tauri build --target $triple --bundles nsis @buildOptions
   if ($LASTEXITCODE -ne 0) {
     if ($Arch -eq "arm64") {
       Write-Host "Hint: Cross-compiling to ARM64 requires the Visual Studio 'MSVC ARM64 build tools' component." -ForegroundColor Yellow
@@ -98,6 +125,26 @@ try {
 
   if (-not $installer) {
     throw "Build succeeded, but no *-setup.exe was found in $nsisDir"
+  }
+
+  if ($ReleaseRepo) {
+    $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+    if ($installer.Name -ne "TrailMix_${version}_$Arch-setup.exe") {
+      throw "Unexpected installer name: $($installer.Name)"
+    }
+    $signature = (Get-Content -LiteralPath "$($installer.FullName).sig" -Raw).Trim()
+    $manifest = @{
+      version = $version
+      platforms = @{
+        "windows-$targetArch" = @{
+          signature = $signature
+          url = "$releaseBase/download/v$version/$($installer.Name)"
+        }
+      }
+    }
+    $manifestPath = Join-Path $nsisDir $manifestName
+    [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5))
+    Write-Host "Attach the installer and $manifestPath to release v$version in $ReleaseRepo"
   }
 
   $sizeMB = [math]::Round($installer.Length / 1MB, 1)
