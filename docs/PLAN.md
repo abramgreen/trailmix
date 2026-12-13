@@ -18,7 +18,7 @@ Dad inserts an SD card from one of his trail cameras. TrailMix pops up on its ow
 | Card removed mid-session | Keep the window and the converted files until Dad closes the window. Unfinished tiles grey out. Putting the same card back in resumes the queue. |
 | "Format" | **Erase card** deletes only the media files TrailMix found. It does not format the card. |
 | Photos | Included, with no conversion. *(Not yet confirmed by the user; this is the default.)* |
-| Frontend | Svelte 5 + TypeScript + Vite |
+| Frontend | Svelte 5 + TypeScript, running as SvelteKit in single-page mode (adapter-static), built with Vite |
 
 ## Architecture
 
