@@ -1,4 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#2563eb"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">T</text>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>TrailMix stag</title>
+  <defs>
+    <linearGradient id="forest" x2="0" y2="1">
+      <stop stop-color="#174943"/>
+      <stop offset="1" stop-color="#082626"/>
+    </linearGradient>
+    <g id="rack">
+      <path fill="#fff0cd" d="M111 116 98 94 61 83 35 59 26 29 46 54 60 64 54 40 58 17 68 48 78 70 98 78 89 55 92 32 104 61 111 85 124 106Z"/>
+      <path fill="#e6b679" d="M35 59 73 75 104 87 124 106 111 116 98 94 61 83Z"/>
+      <path fill="#ffcb75" d="M95 119 60 99 17 94 34 128 61 146 91 145Z"/>
+      <path fill="#c46938" d="M17 94 62 112 91 145 61 146 34 128Z"/>
+      <path fill="#6a3729" d="M36 110 62 119 79 140 53 130Z"/>
+    </g>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#forest)"/>
+  <use xlink:href="#rack"/>
+  <use xlink:href="#rack" transform="translate(256) scale(-1 1)"/>
+  <!-- Broad forehead and tapered cheeks -->
+  <path fill="#d97536" d="M128 92 161 104 182 141 166 187 142 228 128 236 114 228 90 187 74 141 95 104Z"/>
+  <path fill="#ffa744" d="M128 92 95 104 74 141 111 162 128 203Z"/>
+  <path fill="#ffc564" d="M95 104 128 92 128 173Z"/>
+  <path fill="#f49337" d="M128 92 161 104 128 173Z"/>
+  <path fill="#a54b29" d="M161 104 182 141 145 162Z"/>
+  <path fill="#ffdf9d" d="M74 141 111 162 114 228 90 187Z"/>
+  <path fill="#f7b85f" d="M182 141 145 162 142 228 166 187Z"/>
+  <path fill="#914024" d="M111 162 128 173 145 162 142 220 114 220Z"/>
+  <path fill="#ed8738" d="M111 162 128 173 128 210 114 216Z"/>
+  <!-- Eyes and muzzle -->
+  <path fill="#102928" d="M85 141 108 151 112 163 95 158ZM171 141 148 151 144 163 161 158Z"/>
+  <path fill="#fff0cd" d="M128 193 148 205 142 228 128 236 114 228 108 205Z"/>
+  <path fill="#e9ba80" d="M128 193 148 205 142 228 128 236Z"/>
+  <path fill="#102928" d="M111 206 145 206 141 217 128 225 115 217Z"/>
 </svg>
