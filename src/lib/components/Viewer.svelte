@@ -13,6 +13,12 @@
   const noun = $derived(item?.kind === "photo" ? "Photo" : "Video");
   const present = $derived(store.session?.present ?? false);
   let savingOriginal = $state(false);
+  // Width ÷ height of what's on screen, so any resolution fills the same space.
+  let aspect = $state(16 / 9);
+
+  function fit(w: number, h: number) {
+    if (w > 0 && h > 0) aspect = w / h;
+  }
 
   function go(id: number | undefined) {
     if (id === undefined) return;
@@ -63,7 +69,7 @@
         <Icon name="back" size={34} />
       </button>
 
-      <div class="media">
+      <div class="media" style:--aspect={aspect}>
         {#if ready && item.kind === "video"}
           {#key item.id}
             <!-- svelte-ignore a11y_media_has_caption -->
@@ -72,6 +78,7 @@
               controls
               autoplay
               playsinline
+              onloadedmetadata={(e) => fit(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
               onerror={(e) => {
                 const err = (e.currentTarget as HTMLVideoElement).error;
                 api.log("error", `video error ${err?.code} for ${item.file}: ${err?.message}`);
@@ -79,7 +86,16 @@
             ></video>
           {/key}
         {:else if ready}
-          <img class="photo" src={src(item.file)} alt="" draggable="false" />
+          <img
+            class="photo"
+            src={src(item.file)}
+            alt=""
+            draggable="false"
+            onload={(e) => {
+              const img = e.currentTarget as HTMLImageElement;
+              fit(img.naturalWidth, img.naturalHeight);
+            }}
+          />
         {:else}
           <div class="placeholder">
             {#if item.thumb}<img src={src(item.thumb)} alt="" draggable="false" />{/if}
@@ -230,12 +246,16 @@
     height: 100%;
     min-height: 0;
     min-width: 0;
+    container-type: size;
   }
 
+  /* As big as fits, whatever the resolution: small videos scale up too. */
   video,
   .photo {
-    max-width: 100%;
-    max-height: 100%;
+    width: min(100cqw, 100cqh * var(--aspect));
+    height: auto;
+    aspect-ratio: var(--aspect);
+    object-fit: contain;
     border-radius: 8px;
     background: #000;
   }

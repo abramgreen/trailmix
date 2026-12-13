@@ -21,11 +21,10 @@ $n = 0
 # lavfi sources take "name=opt" or "name=opt1:opt2".
 function Sep([string] $pattern) { if ($pattern -match "=") { ":" } else { "=" } }
 
-function Make([string] $name, [string[]] $codecArgs, [int] $seconds, [string] $pattern, [bool] $audio = $true) {
+function Make([string] $name, [string[]] $codecArgs, [int] $seconds, [string] $pattern, [bool] $audio = $true, [string] $size = "1920x1080", [int] $rate = 30) {
   $script:n++
   $file = Join-Path $dir $name
-  $size = "1920x1080"
-  $src = @("-f", "lavfi", "-i", "$pattern$(Sep $pattern)size=$($size):rate=30")
+  $src = @("-f", "lavfi", "-i", "$pattern$(Sep $pattern)size=$($size):rate=$rate")
   $aud = if ($audio) { @("-f", "lavfi", "-i", "sine=frequency=$(200 + 40 * $script:n):sample_rate=8000") } else { @() }
   & $ffmpeg -hide_banner -loglevel error -y @src @aud -t $seconds -shortest @codecArgs $file
   if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed for $name" }
@@ -45,6 +44,9 @@ for ($i = 10; $i -le 12; $i++) {
 }
 Make "IMG_0013.MOV" $h264mp4 6 "testsrc2"
 Make "IMG_0014.AVI" $mjpeg 5 "smptehdbars"
+# Smaller and older cameras: 360p night-mode frame rate, and 4:3 VGA.
+Make "IMG_0020.AVI" $mjpeg 6 "testsrc2" $true "640x360" 15
+Make "IMG_0021.AVI" $mjpeg 6 "smptehdbars" $true "640x480" 30
 
 # Photos
 for ($i = 15; $i -le 17; $i++) {

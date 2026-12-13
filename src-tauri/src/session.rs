@@ -306,11 +306,17 @@ impl Core {
         }
     }
 
-    pub fn start(self: &Arc<Self>, root: PathBuf, serial: u32, from_folder: bool) {
-        if from_folder && self.lock().as_ref().is_some_and(|s| s.present && !s.from_folder) {
+    /// Dev launch with TRAILMIX_TEST_CARD: open the folder unless the card
+    /// watcher already found a real card.
+    pub fn start_test_folder(self: &Arc<Self>, root: PathBuf) {
+        if self.lock().as_ref().is_some_and(|s| s.present && !s.from_folder) {
             log::info!("a card is in; not opening test folder {}", root.display());
             return;
         }
+        self.start(root, 0, true);
+    }
+
+    pub fn start(self: &Arc<Self>, root: PathBuf, serial: u32, from_folder: bool) {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let cache = self.cache_root.join(id.to_string());
         let _ = fs::create_dir_all(cache.join("thumbs"));

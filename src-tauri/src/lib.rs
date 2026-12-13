@@ -137,7 +137,7 @@ pub fn run() {
             // Development shortcut: TRAILMIX_TEST_CARD=<folder> acts like a card.
             if let Ok(folder) = std::env::var("TRAILMIX_TEST_CARD") {
                 let core = core.clone();
-                std::thread::spawn(move || core.start(folder.into(), 0, true));
+                std::thread::spawn(move || core.start_test_folder(folder.into()));
             }
             watcher::spawn(core);
             Ok(())
