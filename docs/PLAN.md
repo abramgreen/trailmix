@@ -88,7 +88,9 @@ ffmpeg -hide_banner -nostdin -y -i IN -map 0:v:0 -map 0:a:0? \
   -progress pipe:1 -nostats OUT.tmp.mp4
 ```
 - **Picture format:** `nv12` plus `-hw_encoding 1` are both required to reach the Qualcomm encoder. Without them, Windows silently uses its software encoder. `nv12` also turns MJPEG's 4:2:2 colour into 4:2:0, which every player handles.
-- **Bitrate:** ≈ `w × h × fps × 0.13`, clamped to 2–20 Mbps. That's about 8 Mbps at 1080p30. Use a plain bitrate, not quality-based modes, because no source confirms which modes Qualcomm's encoder accepts.
+- **Bitrate:** ≈ `w × h × max(fps, 24) × 0.25`, clamped to 2–24 Mbps. That's about 7 Mbps at 720p30 and 15.5 Mbps at 1080p30. Use a plain bitrate, not quality-based modes, because no source confirms which modes Qualcomm's encoder accepts. Measured on a real Muddy card (720p MJPEG, Dec 12): 0.13 visibly smeared trees (SSIM 0.923); 0.25–0.3 gets close to x264 CRF 23 (0.942 vs 0.954).
+- **Colour:** `scale=...:in_color_matrix=<from ffprobe>:out_color_matrix=bt709:out_range=tv`, output tagged BT.709. MJPEG is full-range BT.601; untagged sources go by codec and size. Interlaced sources get `bwdif` first.
+- **Running 2 at once:** about 2× faster on the Intel dev box (one ffmpeg can't keep the CPU-side MJPEG decode and the GPU encoder both busy). 93 ten-second clips took 91 s. Re-check on Snapdragon.
 - **x264 fallback:** the same command, but with `-vf ...,format=yuv420p -c:v libx264 -preset veryfast -crf 23`.
 - **Remux:** `-c:v copy`, with audio either copied (if already AAC) or converted to AAC.
 - **Progress:** duration from ffprobe, current position from `out_time_us`.
@@ -97,7 +99,7 @@ ffmpeg -hide_banner -nostdin -y -i IN -map 0:v:0 -map 0:a:0? \
 ### Running ffmpeg on Windows
 - Spawn it with `tokio::process`, using `CREATE_NO_WINDOW` and `BELOW_NORMAL_PRIORITY_CLASS`.
 - Put every child process in a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so a TrailMix crash also kills ffmpeg.
-- Run one conversion at a time to start. On Snapdragon, measure whether 2 at once is faster.
+- Run 2 conversions at once (see Commands). On Snapdragon, check that 2 is still faster than 1.
 
 ### Cache
 - **Location:** `%LOCALAPPDATA%\TrailMix\cache\<session>\`. That's usually the same drive as the library, so Save is an instant move.

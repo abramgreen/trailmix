@@ -72,14 +72,25 @@ pub struct Probe {
     pub format: String,
     pub duration: Option<f64>,
     pub video: Option<VideoStream>,
-    pub audio_codec: Option<String>,
+    pub audio: Option<AudioStream>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct VideoStream {
     pub codec: String,
     pub pix_fmt: String,
     pub profile: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: Option<f64>,
+    pub color_space: String,
+    pub interlaced: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AudioStream {
+    pub codec: String,
+    pub channels: u32,
 }
 
 pub async fn probe(tools: &Tools, input: &Path) -> Result<Probe, String> {
@@ -114,18 +125,30 @@ fn parse_probe(json: &Value) -> Probe {
             codec: str_of(s, "codec_name"),
             pix_fmt: str_of(s, "pix_fmt"),
             profile: str_of(s, "profile"),
+            width: s.get("width").and_then(Value::as_u64).unwrap_or(0) as u32,
+            height: s.get("height").and_then(Value::as_u64).unwrap_or(0) as u32,
+            fps: parse_rate(&str_of(s, "avg_frame_rate")).or_else(|| parse_rate(&str_of(s, "r_frame_rate"))),
+            color_space: str_of(s, "color_space"),
+            interlaced: matches!(str_of(s, "field_order").as_str(), "tt" | "bb" | "tb" | "bt"),
         });
-    let audio_codec = streams
-        .iter()
-        .find(|s| str_of(s, "codec_type") == "audio")
-        .map(|s| str_of(s, "codec_name"));
+    let audio = streams.iter().find(|s| str_of(s, "codec_type") == "audio").map(|s| AudioStream {
+        codec: str_of(s, "codec_name"),
+        channels: s.get("channels").and_then(Value::as_u64).unwrap_or(0) as u32,
+    });
     let format = json.get("format").cloned().unwrap_or(Value::Null);
     let duration = format
         .get("duration")
         .and_then(Value::as_str)
         .and_then(|d| d.parse::<f64>().ok())
         .filter(|d| d.is_finite() && *d > 0.0);
-    Probe { format: str_of(&format, "format_name"), duration, video, audio_codec }
+    Probe { format: str_of(&format, "format_name"), duration, video, audio }
+}
+
+/// "30000/1001" -> 29.97. "0/0" and nonsense -> None.
+fn parse_rate(s: &str) -> Option<f64> {
+    let (n, d) = s.split_once('/').unwrap_or((s, "1"));
+    let r = n.trim().parse::<f64>().ok()? / d.trim().parse::<f64>().ok()?;
+    (r.is_finite() && r > 0.0 && r < 1000.0).then_some(r)
 }
 
 // ---------------------------------------------------------------- recipe
@@ -136,9 +159,24 @@ pub enum Recipe {
     Copy,
     /// H.264 in another container or with other audio: rewrap into MP4.
     Remux { copy_audio: bool },
-    /// Needs a full re-encode (MJPEG, HEVC, ...). Not wired up yet.
-    Encode,
+    /// Anything else ffmpeg can decode (MJPEG, HEVC, 10-bit, ...): re-encode.
+    Encode(EncodeSpec),
 }
+
+/// Everything about the source an encode needs, worked out from ffprobe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncodeSpec {
+    /// Target for the hardware encoder, bits per second.
+    pub bitrate: u32,
+    /// The source's YUV matrix, as swscale names it.
+    pub matrix: &'static str,
+    pub deinterlace: bool,
+}
+
+/// Hardware encoders need roughly this many bits per pixel per frame to
+/// keep busy trail-cam scenes (leaves, grass, night noise) sharp. Measured
+/// on MJPEG footage: 0.15 visibly smeared the trees, 0.3 got close to x264.
+const BITS_PER_PIXEL: f64 = 0.25;
 
 pub fn recipe(p: &Probe, ext: &str) -> Option<Recipe> {
     let v = p.video.as_ref()?;
@@ -147,17 +185,38 @@ pub fn recipe(p: &Probe, ext: &str) -> Option<Recipe> {
         && matches!(v.pix_fmt.as_str(), "yuv420p" | "yuvj420p")
         && !profile.contains("10")
         && !profile.contains("4:2:2")
-        && !profile.contains("4:4:4");
+        && !profile.contains("4:4:4")
+        && !v.interlaced;
     if !plain_h264 {
-        return Some(Recipe::Encode);
+        return Some(Recipe::Encode(encode_spec(v)));
     }
-    let aac_or_silent = matches!(p.audio_codec.as_deref(), None | Some("aac"));
+    let audio = p.audio.as_ref().map(|a| a.codec.as_str());
+    let aac_or_silent = matches!(audio, None | Some("aac"));
     let mp4 = p.format.split(',').any(|f| f == "mp4") && matches!(ext, "mp4" | "m4v");
     Some(if mp4 && aac_or_silent {
         Recipe::Copy
     } else {
-        Recipe::Remux { copy_audio: p.audio_codec.as_deref() == Some("aac") }
+        Recipe::Remux { copy_audio: audio == Some("aac") }
     })
+}
+
+fn encode_spec(v: &VideoStream) -> EncodeSpec {
+    // Low frame rates (night mode) get the same per-second budget as 24 fps:
+    // each frame carries more change, and noise is what eats bits.
+    let fps = v.fps.unwrap_or(30.0).clamp(24.0, 60.0);
+    let (w, h) = if v.width > 0 && v.height > 0 { (v.width, v.height) } else { (1280, 720) };
+    let bitrate = (w as f64 * h as f64 * fps * BITS_PER_PIXEL).clamp(2e6, 24e6) as u32;
+    let matrix = match v.color_space.as_str() {
+        "bt709" => "bt709",
+        "bt470bg" | "smpte170m" | "bt601" | "fcc" => "bt601",
+        "smpte240m" => "smpte240m",
+        "bt2020nc" | "bt2020c" => "bt2020",
+        // Untagged: JPEG-based video is always BT.601; otherwise go by size,
+        // the same guess every player makes.
+        _ if v.codec == "mjpeg" || h < 720 => "bt601",
+        _ => "bt709",
+    };
+    EncodeSpec { bitrate, matrix, deinterlace: v.interlaced }
 }
 
 // ---------------------------------------------------------------- jobs
@@ -245,21 +304,130 @@ pub async fn remux(
     if copy_audio {
         cmd.args(["-c:a", "copy"]);
     } else {
-        cmd.args(["-c:a", "aac", "-b:a", "128k", "-ar", "48000"]);
+        aac_args(&mut cmd);
     }
     cmd.args(["-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats"])
         .arg(&tmp);
-    let res = run_with_progress(cmd, duration, cancel, on_progress).await;
+    finish(run_with_progress(cmd, duration, cancel, on_progress).await, &tmp, out).await
+}
+
+/// AAC at 48 kHz plays everywhere, including Facebook and YouTube uploads.
+/// More than two channels are folded down to stereo.
+fn aac_args(cmd: &mut Command) {
+    cmd.args(["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-af", "aformat=channel_layouts=mono|stereo"]);
+}
+
+async fn finish(res: Result<(), RunError>, tmp: &Path, out: &Path) -> Result<(), RunError> {
     match res {
         Ok(()) => {
-            tokio::fs::rename(&tmp, out).await?;
+            tokio::fs::rename(tmp, out).await?;
             Ok(())
         }
         Err(e) => {
-            let _ = tokio::fs::remove_file(&tmp).await;
+            let _ = tokio::fs::remove_file(tmp).await;
             Err(e)
         }
     }
+}
+
+// ---------------------------------------------------------------- encode
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoder {
+    /// The GPU's H.264 encoder through Media Foundation (Qualcomm, Intel,
+    /// AMD, NVIDIA all expose one).
+    Hardware,
+    /// libx264 on the CPU.
+    Software,
+}
+
+/// Encodes a second of test pattern with the hardware encoder and checks
+/// the result decodes. Run once per launch.
+pub async fn pick_encoder(tools: &Tools, scratch: &Path) -> Encoder {
+    let out = scratch.join("encoder-check.mp4");
+    let mut cmd = proc::command(&tools.ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-y", "-v", "info"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=1"])
+        .args(["-vf", "format=nv12", "-c:v", "h264_mf", "-hw_encoding", "1", "-b:v", "4M"])
+        .arg(&out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let result = async {
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        proc::adopt(&child);
+        let res = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+            .await
+            .map_err(|_| "timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let stderr = String::from_utf8_lossy(&res.stderr).into_owned();
+        if !res.status.success() {
+            return Err(stderr.lines().rev().take(8).collect::<Vec<_>>().join(" | "));
+        }
+        let decoded = probe(tools, &out).await?;
+        if decoded.video.is_none_or(|v| v.codec != "h264") {
+            return Err("test output has no H.264 video".into());
+        }
+        let name = stderr
+            .lines()
+            .find_map(|l| l.split_once("MFT name: '").map(|(_, n)| n.trim_end_matches('\'').to_string()))
+            .unwrap_or_else(|| "unknown".into());
+        Ok(name)
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&out).await;
+    match result {
+        Ok(name) => {
+            log::info!("encoder: hardware ({name})");
+            Encoder::Hardware
+        }
+        Err(e) => {
+            log::warn!("encoder: hardware unavailable, using libx264: {e}");
+            Encoder::Software
+        }
+    }
+}
+
+/// Re-encodes any decodable video into H.264 + AAC MP4.
+#[allow(clippy::too_many_arguments)]
+pub async fn encode(
+    tools: &Tools,
+    input: &Path,
+    out: &Path,
+    spec: EncodeSpec,
+    encoder: Encoder,
+    duration: Option<f64>,
+    cancel: &mut watch::Receiver<bool>,
+    on_progress: impl FnMut(f32),
+) -> Result<(), RunError> {
+    let tmp = tmp_path(out);
+    // Even dimensions, limited range, BT.709 (what players assume for HD),
+    // 4:2:0. nv12 is required to reach the hardware encoder.
+    let pix = match encoder {
+        Encoder::Hardware => "nv12",
+        Encoder::Software => "yuv420p",
+    };
+    let vf = format!(
+        "{}scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2:in_color_matrix={}:out_color_matrix=bt709:out_range=tv,format={pix}",
+        if spec.deinterlace { "bwdif," } else { "" },
+        spec.matrix,
+    );
+    let mut cmd = proc::command(&tools.ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
+        .arg(input)
+        .args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", &vf]);
+    match encoder {
+        Encoder::Hardware => {
+            cmd.args(["-c:v", "h264_mf", "-hw_encoding", "1", "-b:v", &spec.bitrate.to_string()]);
+        }
+        Encoder::Software => {
+            cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]);
+        }
+    }
+    cmd.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
+    aac_args(&mut cmd);
+    cmd.args(["-movflags", "+faststart", "-f", "mp4", "-progress", "pipe:1", "-nostats"])
+        .arg(&tmp);
+    finish(run_with_progress(cmd, duration, cancel, on_progress).await, &tmp, out).await
 }
 
 fn tmp_path(out: &Path) -> PathBuf {
@@ -327,9 +495,70 @@ mod tests {
         Probe {
             format: format.into(),
             duration: Some(10.0),
-            video: Some(VideoStream { codec: codec.into(), pix_fmt: pix.into(), profile: "High".into() }),
-            audio_codec: audio.map(Into::into),
+            video: Some(VideoStream {
+                codec: codec.into(),
+                pix_fmt: pix.into(),
+                profile: "High".into(),
+                width: 1280,
+                height: 720,
+                fps: Some(30.0),
+                ..Default::default()
+            }),
+            audio: audio.map(|c| AudioStream { codec: c.into(), channels: 1 }),
         }
+    }
+
+    fn spec_of(p: &Probe) -> EncodeSpec {
+        match recipe(p, "avi") {
+            Some(Recipe::Encode(s)) => s,
+            other => panic!("expected Encode, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_rates() {
+        assert_eq!(parse_rate("30/1"), Some(30.0));
+        assert!((parse_rate("30000/1001").unwrap() - 29.97).abs() < 0.01);
+        assert!((parse_rate("297000/10031").unwrap() - 29.61).abs() < 0.01);
+        assert_eq!(parse_rate("0/0"), None);
+        assert_eq!(parse_rate(""), None);
+        assert_eq!(parse_rate("25"), Some(25.0));
+    }
+
+    #[test]
+    fn encode_settings_follow_the_source() {
+        let mut p = probe_of("avi", "mjpeg", "yuvj422p", Some("pcm_s16le"));
+        let day = spec_of(&p);
+        assert_eq!(day.matrix, "bt601");
+        assert!(!day.deinterlace);
+
+        // Night mode at half the frame rate keeps the 24 fps budget.
+        p.video.as_mut().unwrap().fps = Some(16.5);
+        let night = spec_of(&p);
+        assert!(night.bitrate < day.bitrate && night.bitrate >= 1280 * 720 * 24 / 4);
+
+        // Bigger pictures get more bits, within limits.
+        let v = p.video.as_mut().unwrap();
+        (v.width, v.height, v.fps) = (1920, 1080, Some(30.0));
+        assert!(spec_of(&p).bitrate > day.bitrate);
+        let v = p.video.as_mut().unwrap();
+        (v.width, v.height) = (3840, 2160);
+        assert_eq!(spec_of(&p).bitrate, 24_000_000);
+        let v = p.video.as_mut().unwrap();
+        (v.width, v.height) = (320, 240);
+        assert_eq!(spec_of(&p).bitrate, 2_000_000);
+
+        // Untagged HD from a non-JPEG codec is assumed BT.709; tags win.
+        let mut hevc = probe_of("mp4", "hevc", "yuv420p", None);
+        hevc.video.as_mut().unwrap().height = 1080;
+        assert_eq!(spec_of(&hevc).matrix, "bt709");
+        hevc.video.as_mut().unwrap().color_space = "smpte170m".into();
+        assert_eq!(spec_of(&hevc).matrix, "bt601");
+
+        // Interlaced H.264 is re-encoded so it can be deinterlaced.
+        let mut tv = probe_of("mpegts", "h264", "yuv420p", Some("ac3"));
+        tv.video.as_mut().unwrap().interlaced = true;
+        assert!(spec_of(&tv).deinterlace);
     }
 
     #[test]
@@ -345,9 +574,10 @@ mod tests {
             recipe(&probe_of("avi", "h264", "yuvj420p", Some("pcm_mulaw")), "avi"),
             Some(Recipe::Remux { copy_audio: false })
         );
-        assert_eq!(recipe(&probe_of("avi", "mjpeg", "yuvj422p", None), "avi"), Some(Recipe::Encode));
-        assert_eq!(recipe(&probe_of(mp4, "h264", "yuv420p10le", None), "mp4"), Some(Recipe::Encode));
-        assert_eq!(recipe(&probe_of(mp4, "hevc", "yuv420p", None), "mp4"), Some(Recipe::Encode));
+        let encodes = |p: Probe, ext| matches!(recipe(&p, ext), Some(Recipe::Encode(_)));
+        assert!(encodes(probe_of("avi", "mjpeg", "yuvj422p", None), "avi"));
+        assert!(encodes(probe_of(mp4, "h264", "yuv420p10le", None), "mp4"));
+        assert!(encodes(probe_of(mp4, "hevc", "yuv420p", None), "mp4"));
         let mut no_video = probe_of("avi", "h264", "yuv420p", None);
         no_video.video = None;
         assert_eq!(recipe(&no_video, "avi"), None);

@@ -1,7 +1,9 @@
 //! One card = one session. Scans the card, then two kinds of workers run:
 //!
 //! - check workers (×4): ffprobe + thumbnail for each file, newest first
-//! - ready worker (×1): copy/remux each file into a playable MP4 in the cache
+//! - ready workers (×2): copy/remux/encode each file into a playable MP4 in
+//!   the cache. Two at once roughly halves the time: one ffmpeg can't keep
+//!   both the CPU (MJPEG decode) and the GPU encoder busy.
 //!
 //! Every change is pushed to the window as an `item` or `session` event.
 
@@ -22,11 +24,12 @@ use tokio::sync::{watch, Notify};
 
 use crate::{
     library::{self, Library},
-    media::{self, Recipe, RunError, Tools},
+    media::{self, Encoder, Recipe, RunError, Tools},
     watcher::Drive,
 };
 
 const CHECK_WORKERS: usize = 4;
+const READY_WORKERS: usize = 2;
 const VIDEO_EXTS: &[&str] = &["avi", "mp4", "mov", "m4v", "mkv", "mts", "3gp", "wmv"];
 const PHOTO_EXTS: &[&str] = &["jpg", "jpeg"];
 
@@ -58,7 +61,6 @@ pub enum Stage {
 pub enum Problem {
     Damaged,
     Empty,
-    NotSupported,
     Failed,
 }
 
@@ -177,6 +179,7 @@ pub struct Core {
     notify: Notify,
     save_lock: tokio::sync::Mutex<()>,
     next_id: AtomicU64,
+    encoder: tokio::sync::OnceCell<Encoder>,
 }
 
 enum Pick<T> {
@@ -199,7 +202,12 @@ impl Core {
             notify: Notify::new(),
             save_lock: tokio::sync::Mutex::new(()),
             next_id: AtomicU64::new(1),
+            encoder: tokio::sync::OnceCell::new(),
         })
+    }
+
+    async fn encoder(&self) -> Encoder {
+        *self.encoder.get_or_init(|| media::pick_encoder(&self.tools, &self.cache_root)).await
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Session>> {
@@ -285,7 +293,8 @@ impl Core {
             if changed || g.is_none() {
                 self.emit_session(&g);
             }
-            let busy = g.as_ref().is_some_and(|s| s.present);
+            // A real card always replaces a test folder.
+            let busy = g.as_ref().is_some_and(|s| s.present && !s.from_folder);
             if !busy {
                 let current_serial = g.as_ref().filter(|s| !s.from_folder).map(|s| s.serial);
                 start = added.iter().find(|d| Some(d.serial) != current_serial).cloned();
@@ -298,6 +307,10 @@ impl Core {
     }
 
     pub fn start(self: &Arc<Self>, root: PathBuf, serial: u32, from_folder: bool) {
+        if from_folder && self.lock().as_ref().is_some_and(|s| s.present && !s.from_folder) {
+            log::info!("a card is in; not opening test folder {}", root.display());
+            return;
+        }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let cache = self.cache_root.join(id.to_string());
         let _ = fs::create_dir_all(cache.join("thumbs"));
@@ -351,7 +364,9 @@ impl Core {
         for _ in 0..CHECK_WORKERS {
             tauri::async_runtime::spawn(self.clone().check_worker(id, cancel_rx.clone()));
         }
-        tauri::async_runtime::spawn(self.clone().ready_worker(id, cancel_rx));
+        for _ in 0..READY_WORKERS {
+            tauri::async_runtime::spawn(self.clone().ready_worker(id, cancel_rx.clone()));
+        }
         self.bring_to_front();
     }
 
@@ -624,9 +639,6 @@ impl Core {
                     if let Some(saved) = i.saved_to.clone() {
                         i.stage = Stage::Ready;
                         i.file = Some(saved);
-                    } else if recipe == Recipe::Encode {
-                        i.stage = Stage::Failed;
-                        i.problem = Some(Problem::NotSupported);
                     } else {
                         i.stage = Stage::Waiting;
                     }
@@ -674,8 +686,8 @@ impl Core {
             "{}: {} / {:?} / audio {:?} / {:.1}s -> {:?}",
             src.display(),
             probe.format,
-            probe.video.as_ref().map(|v| (&v.codec, &v.pix_fmt, &v.profile)),
-            probe.audio_codec,
+            probe.video.as_ref().map(|v| (&v.codec, &v.pix_fmt, &v.profile, v.width, v.height, v.fps)),
+            probe.audio.as_ref().map(|a| (&a.codec, a.channels)),
             probe.duration.unwrap_or(0.0),
             recipe
         );
@@ -720,7 +732,7 @@ impl Core {
 
             let core = self.clone();
             let mut last = Instant::now();
-            let on_progress = move |p: f32| {
+            let mut on_progress = move |p: f32| {
                 if last.elapsed() >= Duration::from_millis(150) {
                     last = Instant::now();
                     core.update(sid, id, |i| i.progress = p);
@@ -734,7 +746,26 @@ impl Core {
                     media::remux(&self.tools, &src, &out, copy_audio, duration, &mut cancel, on_progress)
                         .await
                 }
-                Recipe::Encode => Err(RunError::Failed("re-encoding is not wired up yet".into())),
+                Recipe::Encode(spec) => {
+                    let encoder = self.encoder().await;
+                    let first = media::encode(
+                        &self.tools, &src, &out, spec, encoder, duration, &mut cancel, &mut on_progress,
+                    )
+                    .await;
+                    match first {
+                        // The hardware encoder can choke on odd files; give
+                        // the CPU encoder one try before giving up.
+                        Err(RunError::Failed(msg)) if encoder == Encoder::Hardware && !self.card_gone(sid) => {
+                            log::warn!("hardware encode failed for {}, retrying with libx264:\n{msg}", src.display());
+                            media::encode(
+                                &self.tools, &src, &out, spec, Encoder::Software, duration, &mut cancel,
+                                &mut on_progress,
+                            )
+                            .await
+                        }
+                        other => other,
+                    }
+                }
             };
             match res {
                 Ok(()) => {

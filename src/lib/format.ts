@@ -74,14 +74,12 @@ export function nounFor(items: Item[]): string {
 export const problemShort: Record<Problem, string> = {
   damaged: "Damaged",
   empty: "Empty",
-  notSupported: "Not Supported Yet",
   failed: "Couldn't Open",
 };
 
 export const problemInfo: Record<Problem, { title: string; hint: string }> = {
   damaged: { title: "This Video Is Damaged", hint: "The camera may have lost power." },
   empty: { title: "This Video Is Empty", hint: "The camera recorded nothing." },
-  notSupported: { title: "Can't Open This Kind of Video Yet", hint: "" },
   failed: { title: "Couldn't Open This Video", hint: "" },
 };
 
