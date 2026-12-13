@@ -1,0 +1,359 @@
+<script lang="ts">
+  import { api, isReady, src } from "$lib/api";
+  import { dragOut } from "$lib/drag";
+  import { fullDateLabel, problemInfo } from "$lib/format";
+  import { store } from "$lib/store.svelte";
+  import Icon from "./Icon.svelte";
+
+  const item = $derived(store.item(store.viewing));
+  const index = $derived(store.viewing === null ? -1 : (store.byId.get(store.viewing) ?? -1));
+  const prev = $derived(index > 0 ? store.items[index - 1] : undefined);
+  const next = $derived(index >= 0 ? store.items[index + 1] : undefined);
+  const ready = $derived(item ? isReady(item) : false);
+  const noun = $derived(item?.kind === "photo" ? "Photo" : "Video");
+  const present = $derived(store.session?.present ?? false);
+  let savingOriginal = $state(false);
+
+  function go(id: number | undefined) {
+    if (id === undefined) return;
+    store.viewing = id;
+    const target = store.item(id);
+    if (target && !isReady(target) && target.stage !== "failed") api.prioritize(id);
+  }
+
+  function close() {
+    store.viewing = null;
+  }
+
+  async function saveOriginal(id: number) {
+    savingOriginal = true;
+    try {
+      await api.saveOriginal(id);
+      store.showToast({ message: "Saved the original file" });
+    } catch (e) {
+      store.showToast({
+        message: e === "cardMissing" ? "Put the card back in first." : "Couldn't save this file.",
+        tone: "error",
+      });
+    } finally {
+      savingOriginal = false;
+    }
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (!item) return;
+    if (e.key === "Escape") close();
+    else if (e.key === "ArrowLeft") go(prev?.id);
+    else if (e.key === "ArrowRight") go(next?.id);
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+{#if item}
+  <div class="viewer" role="dialog" aria-modal="true" aria-label={fullDateLabel(item.taken)}>
+    <div class="topbar">
+      <button class="back" onclick={close}><Icon name="back" size={26} />All Videos</button>
+      <div class="when">{fullDateLabel(item.taken)}</div>
+      <div class="pos">{index + 1} of {store.items.length}</div>
+    </div>
+
+    <div class="stage">
+      <button class="nav" onclick={() => go(prev?.id)} disabled={!prev} aria-label="Previous">
+        <Icon name="back" size={34} />
+      </button>
+
+      <div class="media">
+        {#if ready && item.kind === "video"}
+          {#key item.id}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video
+              src={src(item.file)}
+              controls
+              autoplay
+              playsinline
+              onerror={(e) => {
+                const err = (e.currentTarget as HTMLVideoElement).error;
+                api.log("error", `video error ${err?.code} for ${item.file}: ${err?.message}`);
+              }}
+            ></video>
+          {/key}
+        {:else if ready}
+          <img class="photo" src={src(item.file)} alt="" draggable="false" />
+        {:else}
+          <div class="placeholder">
+            {#if item.thumb}<img src={src(item.thumb)} alt="" draggable="false" />{/if}
+            <div class="note">
+              {#if item.stage === "failed" && item.problem}
+                <Icon name="warning" size={40} />
+                <strong>{problemInfo[item.problem].title}</strong>
+                {#if problemInfo[item.problem].hint}<span>{problemInfo[item.problem].hint}</span>{/if}
+                {#if !item.savedTo}
+                  <button
+                    class="btn btn-secondary"
+                    onclick={() => saveOriginal(item.id)}
+                    disabled={savingOriginal}
+                  >
+                    <Icon name="save" />Save Original
+                  </button>
+                {/if}
+              {:else if !present}
+                <Icon name="unplug" size={40} />
+                <strong>Put the card back in to see this.</strong>
+              {:else}
+                <span class="spinner big"></span>
+                <strong>Getting this {noun.toLowerCase()} ready…</strong>
+                {#if item.stage === "working"}<span>{Math.round(item.progress * 100)}%</span>{/if}
+              {/if}
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <button class="nav" onclick={() => go(next?.id)} disabled={!next} aria-label="Next">
+        <Icon name="next" size={34} />
+      </button>
+    </div>
+
+    <div class="bottombar">
+      {#if ready}
+        <div class="dragchip" use:dragOut={() => (item.file ? [item.file] : null)} role="button" tabindex="-1">
+          {#if item.thumb}<img src={src(item.thumb)} alt="" draggable="false" />{/if}
+          <span>Drag to Facebook or YouTube</span>
+          <Icon name="drag" />
+        </div>
+      {:else}
+        <div></div>
+      {/if}
+
+      <div class="right">
+        {#if item.savedTo}
+          <button class="btn btn-quiet" onclick={() => api.showFile(item.savedTo!)}>
+            <Icon name="folder" />Show in Folder
+          </button>
+          <span class="saved"><Icon name="check" stroke={3} />Saved</span>
+        {:else if item.saveWanted}
+          <button class="btn btn-primary" disabled><span class="spinner small"></span>Saving…</button>
+        {:else if item.stage !== "failed"}
+          <button class="btn btn-primary" onclick={() => store.save([item.id])}>
+            <Icon name="save" />Save {noun}
+          </button>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    background: #0d0d0e;
+    color: #f5f5f7;
+    animation: fade 0.15s ease-out;
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 14px 20px;
+  }
+
+  .back {
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 46px;
+    padding: 0 18px 0 10px;
+    border-radius: 999px;
+    font-size: 18px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .back:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+
+  .when {
+    font-size: 19px;
+    font-weight: 600;
+  }
+
+  .pos {
+    justify-self: end;
+    color: #a1a1a6;
+    font-size: 16px;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 12px;
+    min-height: 0;
+    padding: 0 16px;
+  }
+
+  .nav {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .nav:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.2);
+  }
+
+  .nav:disabled {
+    opacity: 0.2;
+    cursor: default;
+  }
+
+  .media {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  video,
+  .photo {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 8px;
+    background: #000;
+  }
+
+  .placeholder {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: min(100%, 960px);
+    aspect-ratio: 16 / 9;
+    max-height: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #1c1c1e;
+  }
+
+  .placeholder img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.3;
+    filter: grayscale(0.6) blur(2px);
+  }
+
+  .note {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    text-align: center;
+    font-size: 18px;
+    color: #d1d1d6;
+  }
+
+  .note strong {
+    font-size: 22px;
+    color: #fff;
+  }
+
+  .note .btn {
+    margin-top: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    border-color: transparent;
+  }
+
+  .spinner.big {
+    width: 40px;
+    height: 40px;
+    border-width: 4px;
+  }
+
+  .spinner.small {
+    width: 18px;
+    height: 18px;
+  }
+
+  .bottombar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 24px 20px;
+  }
+
+  .dragchip {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 14px 8px 8px;
+    border-radius: 14px;
+    border: 2px dashed rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 17px;
+    font-weight: 600;
+    cursor: grab;
+    user-select: none;
+    transition: background 0.15s, border-color 0.15s;
+  }
+
+  .dragchip:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.6);
+  }
+
+  .dragchip:global(.dragging) {
+    opacity: 0.5;
+  }
+
+  .dragchip img {
+    width: 72px;
+    height: 45px;
+    object-fit: cover;
+    border-radius: 6px;
+  }
+
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .right .btn-quiet {
+    color: #6cb4ff;
+  }
+
+  .saved {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 46px;
+    padding: 0 18px;
+    border-radius: 999px;
+    background: var(--green);
+    color: #fff;
+    font-weight: 700;
+  }
+</style>

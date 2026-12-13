@@ -1,0 +1,66 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Stage = "found" | "checking" | "waiting" | "working" | "ready" | "failed";
+export type Problem = "damaged" | "empty" | "notSupported" | "failed";
+
+export interface Item {
+  id: number;
+  kind: "video" | "photo";
+  name: string;
+  /** Recording time, ms since epoch. */
+  taken: number;
+  stage: Stage;
+  progress: number;
+  thumb: string | null;
+  /** Playable file on disk, once ready. */
+  file: string | null;
+  duration: number | null;
+  problem: Problem | null;
+  savedTo: string | null;
+  /** Save requested but not finished yet. */
+  saveWanted: boolean;
+}
+
+export interface Session {
+  id: number;
+  /** False while the card is taken out. */
+  present: boolean;
+  erased: boolean;
+  fromFolder: boolean;
+  libraryName: string;
+  items: Item[];
+}
+
+export type Notice = { kind: "saveFailed" };
+
+export const api = {
+  getSession: () => invoke<Session | null>("get_session"),
+  prioritize: (id: number) => invoke<void>("prioritize", { id }),
+  save: (ids: number[] | null) => invoke<void>("save", { ids }),
+  saveOriginal: (id: number) => invoke<void>("save_original", { id }),
+  eraseCard: () => invoke<void>("erase_card"),
+  openLibrary: () => invoke<void>("open_library"),
+  showFile: (path: string) => invoke<void>("show_file", { path }),
+  dragFiles: (paths: string[]) => invoke<boolean>("drag_files", { paths }),
+  openTestFolder: () => invoke<void>("open_test_folder"),
+  log: (level: "info" | "warn" | "error", message: string) =>
+    invoke<void>("log_from_window", { level, message }).catch(() => {}),
+};
+
+export function onSession(cb: (s: Session | null) => void): Promise<UnlistenFn> {
+  return listen<Session | null>("session", (e) => cb(e.payload));
+}
+
+export function onItem(cb: (i: Item) => void): Promise<UnlistenFn> {
+  return listen<Item>("item", (e) => cb(e.payload));
+}
+
+export function onNotice(cb: (n: Notice) => void): Promise<UnlistenFn> {
+  return listen<Notice>("notice", (e) => cb(e.payload));
+}
+
+/** URL for a file on disk, served by the app's `media://` protocol (supports seeking). */
+export const src = (path: string | null) => (path ? convertFileSrc(path, "media") : undefined);
+
+export const isReady = (i: Item) => i.stage === "ready" && !!i.file;
