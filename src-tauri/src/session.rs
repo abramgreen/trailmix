@@ -391,7 +391,20 @@ impl Core {
         if let Some(s) = self.lock().take() {
             let _ = s.cancel.send(true);
         }
-        let _ = fs::remove_dir_all(&self.cache_root);
+        // Workers kill ffmpeg on other threads; until they do, Windows
+        // won't delete the files it has open. Keep trying for a moment.
+        let mut last_err = None;
+        for attempt in 1..=30 {
+            match fs::remove_dir_all(&self.cache_root) {
+                Ok(()) => return log::info!("cache cleared (attempt {attempt})"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(e) => last_err = Some(e),
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if let Some(e) = last_err {
+            log::warn!("could not clear cache {}: {e}", self.cache_root.display());
+        }
     }
 
     fn bring_to_front(&self) {
