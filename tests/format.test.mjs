@@ -87,6 +87,7 @@ test("erase warnings, pending saves, and partial erase notices use proper gramma
     tail: "They’ll be gone for good.",
   });
 
+  assert.equal(pendingSaveNotice([]), "Saving is still in progress.");
   assert.equal(pendingSaveNotice([p]), "1 photo is still being saved.");
   assert.equal(pendingSaveNotice([v, p]), "1 video and 1 photo are still being saved.");
 

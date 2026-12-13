@@ -49,11 +49,15 @@
     }
   });
 
-  // Dismiss the close warning automatically once all pending saves finish.
+  // Item events can lag behind a native close request. Only the backend
+  // can tell us that the warning is no longer needed.
   $effect(() => {
-    if (closePrompt && pendingSaves.length === 0) {
-      closePrompt = null;
-    }
+    if (!closePrompt || pendingSaves.length > 0) return;
+    let active = true;
+    api.getSession().then((snapshot) => {
+      if (active && !snapshot?.items.some((item) => item.saveWanted)) closePrompt = null;
+    }).catch((e) => api.log("error", `Checking pending saves: ${e}`));
+    return () => { active = false; };
   });
 
   onMount(() => {
@@ -61,11 +65,7 @@
     let unlisten: (() => void) | undefined;
     let active = true;
     onCloseRequested((req) => {
-      if (store.pendingSaves.length > 0) {
-        closePrompt = req;
-      } else {
-        api.confirmClose(req.quit);
-      }
+      closePrompt = req;
     }).then((fn) => {
       if (active) unlisten = fn;
       else fn();
@@ -98,8 +98,15 @@
       await api.eraseCard(sid, forceCancelSaves);
       if (eraseSessionId === sid) closeErase();
     } catch (e) {
+      if (e === "eraseInterrupted") {
+        if (eraseSessionId === sid) closeErase();
+        store.showToast({
+          message: "Erasing stopped. Some files may already be gone from the original card.",
+          tone: "error",
+        });
+        return;
+      }
       if (eraseSessionId !== sid || store.session?.id !== sid) {
-        closeErase();
         return;
       }
       if (e === "savesPending") {
@@ -109,7 +116,7 @@
       } else if (e === "cardChanged") {
         closeErase();
         store.showToast({
-          message: "Different card detected. Nothing was erased.",
+          message: "Different card detected. Erasing stopped.",
           tone: "error",
         });
       } else if (e === "cardMissing") {

@@ -773,7 +773,7 @@ impl Core {
 
     /// Deletes the media files TrailMix found (never formats the card).
     /// Bound strictly to `sid` and the actual volume serial.
-    /// Errors: "staleSession", "cardMissing", "cardChanged", "savesPending", "busy", "locked", "failed".
+    /// "eraseInterrupted" means a card/session change stopped deletion after it began.
     pub async fn erase(self: &Arc<Self>, sid: u64, force_cancel_saves: bool) -> Result<(), String> {
         let (root, serial, from_folder, cache) = {
             let g = self.lock();
@@ -865,11 +865,15 @@ impl Core {
         }
 
         // Revalidate session AND actual volume AFTER the delay, before deleting anything.
-        {
+        let present = {
             let g = self.lock();
-            if !g.as_ref().is_some_and(|s| s.id == sid && s.present && s.erasing) {
-                return Err("staleSession".into());
-            }
+            g.as_ref().filter(|s| s.id == sid && s.erasing).ok_or("staleSession")?.present
+        };
+        if !present {
+            // The watcher already recorded removal. Restore workers without
+            // overwriting a reinsertion that may have occurred since the check.
+            self.recover_after_erase(sid, &[], None);
+            return Err("cardMissing".into());
         }
         if let Err(e) = self.volume_matches(&root, serial, from_folder) {
             self.recover_after_erase(sid, &[], Some(e));
@@ -941,12 +945,15 @@ impl Core {
 
         // Partial erase, error, or abort: keep remaining items visible and recover workers.
         self.recover_after_erase(sid, &removed_ids, aborted);
+        let interrupted = aborted.is_some() && !removed_ids.is_empty();
         for id in removed_ids {
             let _ = tokio::fs::remove_dir_all(cache.join(id.to_string())).await;
             let _ = tokio::fs::remove_file(cache.join("thumbs").join(format!("{id}.jpg"))).await;
         }
 
-        if locked {
+        if interrupted {
+            Err("eraseInterrupted".into())
+        } else if locked {
             Err("locked".into())
         } else if let Some(a) = aborted {
             Err(a.into())
@@ -1326,6 +1333,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     struct TestHost {
+        swap_after_deletion: Mutex<Option<(Vec<PathBuf>, u32)>>,
         drives: Mutex<Vec<Drive>>,
         serials: Mutex<HashMap<PathBuf, Option<u32>>>,
         bring_to_front_calls: AtomicUsize,
@@ -1335,6 +1343,7 @@ mod tests {
     impl TestHost {
         fn new() -> Arc<Self> {
             Arc::new(Self {
+                swap_after_deletion: Mutex::new(None),
                 drives: Mutex::new(vec![]),
                 serials: Mutex::new(HashMap::new()),
                 bring_to_front_calls: AtomicUsize::new(0),
@@ -1369,6 +1378,11 @@ mod tests {
         }
 
         fn volume_serial(&self, root: &Path) -> Option<u32> {
+            if let Some((paths, replacement)) = &*self.swap_after_deletion.lock().unwrap()
+                && paths.iter().any(|path| !path.exists())
+            {
+                return Some(*replacement);
+            }
             self.serials.lock().unwrap().get(root).copied().flatten()
         }
     }
@@ -1480,6 +1494,55 @@ mod tests {
         assert!(!snap.erased);
         assert!(!snap.present);
         assert_eq!(snap.items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn watcher_removal_during_erase_allows_retry_after_reinsertion() {
+        let env = TempEnv::new("erase-reinsert");
+        let card = env.card("slot", &[("A.AVI", b"original")]);
+        let host = TestHost::new();
+        host.set_serial(&card, Some(1));
+        let core = env.core(host.clone(), Duration::ZERO);
+        let drive = Drive { root: card.clone(), serial: 1 };
+        core.start(card.clone(), 1, false);
+        let sid = core.snapshot().unwrap().id;
+
+        // Hold erase at the save barrier until the watcher reports removal.
+        let guard = core.save_lock.lock().await;
+        let task = {
+            let core = core.clone();
+            tokio::spawn(async move { core.erase(sid, false).await })
+        };
+        assert!(wait_until(Duration::from_secs(1), || core.lock().as_ref().unwrap().erasing).await);
+        host.set_serial(&card, None);
+        core.drives_changed(&[], &[]);
+        drop(guard);
+        assert_eq!(task.await.unwrap().unwrap_err(), "cardMissing");
+        assert!(card.join("DCIM/100MEDIA/A.AVI").exists());
+        host.set_serial(&card, Some(1));
+        core.drives_changed(std::slice::from_ref(&drive), std::slice::from_ref(&drive));
+        assert!(core.snapshot().unwrap().present);
+        core.erase(sid, false).await.unwrap();
+        assert!(core.snapshot().unwrap().erased);
+    }
+
+    #[tokio::test]
+    async fn swap_after_first_deletion_reports_interruption_and_keeps_remaining_item() {
+        let env = TempEnv::new("partial-swap");
+        let card = env.card("slot", &[("A.AVI", b"a"), ("B.AVI", b"b")]);
+        let host = TestHost::new();
+        host.set_serial(&card, Some(1));
+        let dir = card.join("DCIM/100MEDIA");
+        *host.swap_after_deletion.lock().unwrap() = Some((vec![dir.join("A.AVI"), dir.join("B.AVI")], 2));
+        let core = env.core(host, Duration::ZERO);
+        core.start(card, 1, false);
+        let sid = core.snapshot().unwrap().id;
+        assert_eq!(core.erase(sid, false).await.unwrap_err(), "eraseInterrupted");
+        let snapshot = core.snapshot().unwrap();
+        assert!(!snapshot.present && !snapshot.erased);
+        assert_eq!(snapshot.items.len(), 1);
+        assert!(dir.join(&snapshot.items[0].name).exists());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
     }
 
     #[tokio::test]

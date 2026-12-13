@@ -140,6 +140,7 @@ export function unsavedEraseWarning(unsavedItems: MediaItem[]): { lead: string; 
 
 /** Warning when saves (including queued conversions or original saves) are still running. */
 export function pendingSaveNotice(pendingItems: MediaItem[]): string {
+  if (!pendingItems.length) return "Saving is still in progress.";
   const one = pendingItems.length === 1;
   return `${mediaPhrase(pendingItems)} ${one ? "is" : "are"} still being saved.`;
 }
